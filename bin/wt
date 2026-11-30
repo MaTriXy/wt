@@ -1,0 +1,219 @@
+#!/bin/sh
+# wt: git worktrees for agents. New worktrees share disk with the current one
+# (git-coworktree), get the ignored files .worktreeinclude lists, and Rust
+# builds in them stay lean (cargo-gc).
+#
+# usage: wt <command> [args]
+#
+#   new <name> [<base>]   make a worktree on branch wt/<name>, from <base>
+#                         (default HEAD), and print its path last
+#   rm <name> [--force]   remove that worktree and, if merged, its branch
+#   ls                    list worktrees
+#   cargo <args>          run "cargo gc <args>", or plain cargo without cargo-gc
+#   init [--write]        suggest a .worktreeinclude for this repository
+#   install               build the pinned git-coworktree and cargo-gc
+#   doctor                show what wt finds
+#
+# Worktrees go in <main worktree>.worktrees/<name>, next to the repository,
+# unless WT_DIR names another directory.
+
+set -eu
+
+die() {
+	echo "wt: $*" >&2
+	exit 1
+}
+
+note() {
+	echo "wt: $*" >&2
+}
+
+self=$0
+[ -L "$self" ] && self=$(readlink "$self")
+WT_ROOT=$(cd "$(dirname "$self")/.." && pwd -P)
+TOOLS=$WT_ROOT/tools/bin
+PATH=$TOOLS:$PATH
+export PATH
+
+usage() {
+	sed -n '2,20p' "$WT_ROOT/bin/wt" | sed 's/^# \{0,1\}//'
+}
+
+have() {
+	command -v "$1" >/dev/null 2>&1
+}
+
+need_repo() {
+	git rev-parse --show-toplevel >/dev/null 2>&1 || die "not in a git work tree"
+}
+
+# main_worktree prints the path of the repository's main worktree, the first
+# one git lists.
+main_worktree() {
+	git worktree list --porcelain | sed -n '1s/^worktree //p'
+}
+
+worktree_dir() {
+	if [ -n "${WT_DIR:-}" ]; then
+		printf '%s\n' "$WT_DIR"
+	else
+		main=$(main_worktree)
+		printf '%s.worktrees\n' "$main"
+	fi
+}
+
+check_name() {
+	case $1 in
+	'' | */* | .* | *[!A-Za-z0-9._-]*) die "invalid name '$1': use letters, digits, '.', '_' and '-'" ;;
+	esac
+	git check-ref-format "refs/heads/wt/$1" || die "invalid name '$1': not usable in a branch name"
+}
+
+# reset_cargo_gc deletes the cargo-gc records that came with a cloned target/.
+# They name the source worktree's Cargo.lock, which makes cargo-gc in the new
+# worktree keep builds that only the source still uses. Without them, cargo-gc
+# starts over and keeps the cloned builds, which share disk with the source.
+reset_cargo_gc() {
+	find "$1" \( -name .git -o -name node_modules \) -prune -o \
+		-type d -name .cargo-gc -path '*/target/*' -prune -print |
+		while IFS= read -r dir; do
+			rm -rf -- "$dir"
+		done
+}
+
+cmd_new() {
+	[ $# -ge 1 ] && [ $# -le 2 ] || die "usage: wt new <name> [<base>]"
+	need_repo
+	have git-coworktree || die "git-coworktree not found; run: wt install"
+	name=$1
+	base=${2:-HEAD}
+	check_name "$name"
+	git rev-parse -q --verify "$base^{commit}" >/dev/null || die "not a commit: $base"
+
+	dir=$(worktree_dir)
+	path=$dir/$name
+	[ -e "$path" ] && die "$path exists"
+	root=$(git rev-parse --show-toplevel)
+	[ -f "$root/.worktreeinclude" ] ||
+		note "no .worktreeinclude in $root, so no ignored files are placed; see: wt init"
+
+	mkdir -p "$dir"
+	git coworktree add -b "wt/$name" -- "$path" "$base" >&2
+	reset_cargo_gc "$path"
+	printf '%s\n' "$path"
+}
+
+cmd_rm() {
+	force=
+	name=
+	for arg in "$@"; do
+		case $arg in
+		--force) force=--force ;;
+		-*) die "unknown option: $arg" ;;
+		*) [ -z "$name" ] || die "usage: wt rm <name> [--force]"; name=$arg ;;
+		esac
+	done
+	[ -n "$name" ] || die "usage: wt rm <name> [--force]"
+	need_repo
+	check_name "$name"
+	path=$(worktree_dir)/$name
+	main=$(main_worktree)
+
+	# shellcheck disable=SC2086 # $force is empty or one word.
+	git -C "$main" worktree remove $force "$path" ||
+		die "kept $path; commit or stash its changes, or pass --force to discard them"
+	if git -C "$main" show-ref -q --verify "refs/heads/wt/$name"; then
+		git -C "$main" branch -q -d "wt/$name" 2>/dev/null ||
+			note "kept branch wt/$name: it has unmerged commits (git branch -D wt/$name deletes it)"
+	fi
+	rmdir "$(worktree_dir)" 2>/dev/null || true
+}
+
+cmd_cargo() {
+	if have cargo-gc; then
+		exec cargo gc "$@"
+	fi
+	note "cargo-gc not found, running plain cargo; see: wt install"
+	exec cargo "$@"
+}
+
+cmd_install() {
+	# shellcheck source=SCRIPTDIR/../pins.env
+	. "$WT_ROOT/pins.env"
+	have go || die "install needs go (to build git-coworktree)"
+	have cargo || die "install needs cargo (to build cargo-gc)"
+	build=$WT_ROOT/.build
+	mkdir -p "$build" "$TOOLS"
+
+	fetch "$build/git-coworktree" "$GIT_COWORKTREE_REPO" "$GIT_COWORKTREE_REV"
+	note "building git-coworktree"
+	(cd "$build/git-coworktree" && CGO_ENABLED=0 go build -trimpath -o "$TOOLS/git-coworktree" .)
+
+	fetch "$build/cargo-gc" "$CARGO_GC_REPO" "$CARGO_GC_REV"
+	note "building cargo-gc"
+	(cd "$build/cargo-gc" && cargo build -q --release --locked --target-dir "$build/cargo-gc-target")
+	cp "$build/cargo-gc-target/release/cargo-gc" "$TOOLS/cargo-gc"
+
+	note "installed in $TOOLS"
+	case ":$PATH:" in
+	*":$WT_ROOT/bin:"*) ;;
+	*) note "add $WT_ROOT/bin to PATH to run wt from anywhere" ;;
+	esac
+}
+
+# fetch checks out commit rev of repo in dir, and fails unless HEAD is rev.
+fetch() {
+	dir=$1 repo=$2 rev=$3
+	[ -d "$dir/.git" ] || git clone -q "$repo" "$dir"
+	if ! git -C "$dir" cat-file -e "$rev^{commit}" 2>/dev/null; then
+		git -C "$dir" fetch -q origin
+	fi
+	git -C "$dir" -c advice.detachedHead=false checkout -q --detach "$rev"
+	[ "$(git -C "$dir" rev-parse HEAD)" = "$rev" ] || die "$dir is not at $rev"
+	note "$(basename "$dir") at $rev"
+}
+
+cmd_doctor() {
+	# shellcheck source=SCRIPTDIR/../pins.env
+	. "$WT_ROOT/pins.env"
+	echo "wt:             $WT_ROOT"
+	echo "git:            $(git --version)"
+	if have git-coworktree; then
+		echo "git-coworktree: $(command -v git-coworktree) (pinned ${GIT_COWORKTREE_REV%"${GIT_COWORKTREE_REV#???????}"})"
+	else
+		echo "git-coworktree: missing; run: wt install"
+	fi
+	if have cargo-gc; then
+		echo "cargo-gc:       $(command -v cargo-gc) (pinned ${CARGO_GC_REV%"${CARGO_GC_REV#???????}"})"
+	else
+		echo "cargo-gc:       missing; wt cargo runs plain cargo"
+	fi
+	if git rev-parse --show-toplevel >/dev/null 2>&1; then
+		root=$(git rev-parse --show-toplevel)
+		echo "repository:     $root"
+		echo "worktrees in:   $(worktree_dir)"
+		if [ -f "$root/.worktreeinclude" ]; then
+			echo ".worktreeinclude: $(grep -cv '^[[:space:]]*\(#\|$\)' "$root/.worktreeinclude") entries"
+		else
+			echo ".worktreeinclude: none; see: wt init"
+		fi
+	fi
+}
+
+[ $# -ge 1 ] || {
+	usage
+	exit 1
+}
+command=$1
+shift
+case $command in
+new) cmd_new "$@" ;;
+rm) cmd_rm "$@" ;;
+ls) need_repo && git worktree list ;;
+cargo) cmd_cargo "$@" ;;
+init) need_repo && exec "$WT_ROOT/libexec/suggest-include.sh" "$@" ;;
+install) cmd_install ;;
+doctor) cmd_doctor ;;
+-h | --help | help) usage ;;
+*) die "unknown command: $command; see: wt help" ;;
+esac
