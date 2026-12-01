@@ -87,6 +87,6 @@ sh tests/test.sh           # needs wt installed with cargo-gc; 32 checks
 
 ## Limits
 
-- Copy-on-write needs APFS, btrfs or XFS. Elsewhere, worktrees cost their full size; wt still works.
+- Copy-on-write needs APFS, btrfs or XFS. Elsewhere, worktrees and `.worktreeinclude` entries cost their full size, and a cloned `target/` still saves the dependencies but not the worktree's own crates, which compile once because git checked their sources out anew. wt still works.
 - `wt new` resets cargo-gc records only in `target/` directories inside the worktree, not in a `CARGO_TARGET_DIR` elsewhere.
-- Measured on small projects and macOS only.
+- Measured on small projects and macOS only. CI runs the installer and the tests on Linux (ext4, without copy-on-write).
