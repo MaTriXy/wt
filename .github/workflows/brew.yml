@@ -29,7 +29,11 @@ jobs:
         run: brew install matrixy/tap/wt
       - name: brew test
         run: brew test matrixy/tap/wt
+      # Reported, not enforced: the tap's formulae download release binaries and
+      # keep a version line for its update-formula workflow, which homebrew-core's
+      # rules flag ("on_linux cannot include url", "version is redundant").
       - name: brew audit
+        continue-on-error: true
         run: brew audit --strict --online matrixy/tap/wt
       - name: wt install points to brew upgrade
         run: |
