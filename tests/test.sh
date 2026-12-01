@@ -1,9 +1,10 @@
 #!/bin/sh
-# End-to-end test of wt. Needs `wt install` done and cargo on PATH. Works in a
-# temporary directory and removes it.
+# End-to-end test of wt. Needs wt installed with cargo-gc, and cargo on PATH.
+# Tests this clone's bin/wt, or the wt that $WT names, such as a Homebrew one.
+# Works in a temporary directory and removes it.
 set -eu
 
-WT=$(cd "$(dirname "$0")/.." && pwd -P)/bin/wt
+WT=${WT:-$(cd "$(dirname "$0")/.." && pwd -P)/bin/wt}
 # Resolved, because git reports real paths: on macOS, mktemp's /var is a symlink.
 tmp=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$tmp"' EXIT
@@ -45,6 +46,8 @@ git add -A
 git commit -qm init
 "$WT" cargo build -q
 
+# shellcheck disable=SC2016 # $1 expands in the inner shell.
+check "wt version prints the version" sh -c '"$1" version | grep -q "^wt [0-9]"' _ "$WT"
 check "source build leaves cargo-gc records" test -d target/debug/.cargo-gc
 check "wt init --write writes .worktreeinclude" "$WT" init --write
 # shellcheck disable=SC2016 # $1 expands in the inner shell.
@@ -92,7 +95,9 @@ nested=$(cd "$path" && "$WT" new from-inside 2>/dev/null | tail -n 1)
 check "wt new from inside a worktree still uses <main>.worktrees" test "$nested" = "$src.worktrees/from-inside"
 # shellcheck disable=SC2016 # $1 expands in the inner shell.
 check "wt ls lists both" sh -c '"$1" ls | grep -q from-inside' _ "$WT"
-check "wt rm from-inside" "$WT" rm from-inside
+rm_out=$("$WT" rm from-inside 2>&1)
+# shellcheck disable=SC2016 # $1 expands in the inner shell.
+check "wt rm from-inside says what it removed" sh -c 'printf "%s" "$1" | grep -q "removed .* and branch wt/from-inside"' _ "$rm_out"
 refuse "its branch is deleted" git show-ref -q --verify refs/heads/wt/from-inside
 
 echo change >>"$path/src/main.rs"

@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wt · worktrees for agents</title>
+<meta name="description" content="Git worktrees for coding agents that cost little disk: copy-on-write checkouts, the ignored files a worktree needs, and lean Rust builds.">
+<meta property="og:title" content="wt · worktrees for agents">
+<meta property="og:description" content="Git worktrees for coding agents that cost little disk. A built ripgrep worktree in 0.23 s and 1 MiB.">
+<meta property="og:url" content="https://matrixy.github.io/wt/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23166534'/%3E%3Cpath d='M9 8v16M9 16h7a5 5 0 0 0 5-5V8M16 16a5 5 0 0 1 5 5v3' stroke='%23fff' stroke-width='2.6' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+:root {
+  --bg: #fbfbf9;
+  --surface: #ffffff;
+  --sunken: #f2f2ee;
+  --text: #1b1d1b;
+  --muted: #5c615c;
+  --line: #e2e3de;
+  --accent: #166534;
+  --accent-soft: #dcf2e3;
+  --bar-plain: #b9bcb6;
+  --code-bg: #16181a;
+  --code-text: #e8ebe6;
+  --code-muted: #8d958e;
+  --radius: 12px;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111312;
+    --surface: #181b19;
+    --sunken: #1e2220;
+    --text: #e9ece8;
+    --muted: #a3aaa4;
+    --line: #2b302d;
+    --accent: #4ade80;
+    --accent-soft: #163322;
+    --bar-plain: #4a504b;
+    --code-bg: #0b0d0c;
+    --code-text: #e8ebe6;
+    --code-muted: #7f877f;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111312;
+  --surface: #181b19;
+  --sunken: #1e2220;
+  --text: #e9ece8;
+  --muted: #a3aaa4;
+  --line: #2b302d;
+  --accent: #4ade80;
+  --accent-soft: #163322;
+  --bar-plain: #4a504b;
+  --code-bg: #0b0d0c;
+  --code-text: #e8ebe6;
+  --code-muted: #7f877f;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+code, pre, .mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+a { color: var(--accent); text-underline-offset: 2px; }
+.wrap { max-width: 980px; margin: 0 auto; padding: 0 16px; }
+header.top {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 18px 0; gap: 12px;
+}
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; color: var(--text); text-decoration: none; }
+.brand svg { width: 28px; height: 28px; }
+nav.links { display: flex; gap: 18px; font-size: 15px; flex-wrap: wrap; }
+nav.links a { color: var(--muted); text-decoration: none; }
+nav.links a:hover { color: var(--text); }
+
+.hero { padding: 56px 0 40px; }
+.hero h1 { font-size: clamp(34px, 6vw, 56px); line-height: 1.08; letter-spacing: -0.02em; margin: 0 0 18px; max-width: 16ch; }
+.hero p.lede { font-size: clamp(17px, 2.2vw, 20px); color: var(--muted); max-width: 60ch; margin: 0 0 28px; }
+
+.tabs { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+.tabs button {
+  font: inherit; font-size: 14px; padding: 6px 14px; border-radius: 999px; cursor: pointer;
+  background: transparent; color: var(--muted); border: 1px solid var(--line);
+}
+.tabs button[aria-selected="true"] { background: var(--accent-soft); color: var(--text); border-color: transparent; font-weight: 600; }
+.cmd {
+  position: relative; background: var(--code-bg); color: var(--code-text);
+  border-radius: var(--radius); padding: 16px 56px 16px 18px; font-size: 14.5px;
+  overflow-x: auto; white-space: pre; margin: 0;
+}
+.cmd .p { color: var(--code-muted); user-select: none; }
+.cmd .c { color: var(--code-muted); }
+.copy {
+  position: absolute; top: 10px; right: 10px; font: 12px/1 inherit; font-family: inherit;
+  padding: 7px 10px; border-radius: 8px; cursor: pointer;
+  background: #2a2f2c; color: var(--code-text); border: 1px solid #3a403c;
+}
+.copy:hover { background: #343a36; }
+.note { color: var(--muted); font-size: 14px; margin: 10px 0 0; }
+
+section { padding: 44px 0; border-top: 1px solid var(--line); }
+section h2 { font-size: 26px; letter-spacing: -0.01em; margin: 0 0 8px; }
+section p.sub { color: var(--muted); margin: 0 0 26px; max-width: 64ch; }
+
+.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.stat { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
+.stat h3 { margin: 0 0 14px; font-size: 15px; font-weight: 600; }
+.bar-row { display: grid; grid-template-columns: 58px 1fr; align-items: center; gap: 10px; margin: 8px 0; font-size: 13px; color: var(--muted); }
+.bar { height: 22px; border-radius: 5px; background: var(--sunken); position: relative; overflow: hidden; }
+.bar span { display: block; height: 100%; border-radius: 5px; }
+.bar .plain { background: var(--bar-plain); }
+.bar .wt { background: var(--accent); }
+.bar em { position: absolute; left: 8px; top: 0; line-height: 22px; font-style: normal; font-size: 12.5px; color: var(--text); white-space: nowrap; }
+.bar .wt + em { color: var(--text); }
+.stat .big { font-size: 28px; font-weight: 700; letter-spacing: -0.01em; margin-top: 12px; color: var(--accent); }
+.stat .big small { font-size: 14px; color: var(--muted); font-weight: 400; }
+
+.steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.step { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; }
+.step .n { font-size: 13px; font-weight: 700; color: var(--accent); letter-spacing: .04em; text-transform: uppercase; }
+.step h3 { margin: 6px 0 8px; font-size: 18px; }
+.step p { margin: 0; color: var(--muted); font-size: 15px; }
+.step code { font-size: 13.5px; background: var(--sunken); padding: 1px 5px; border-radius: 4px; color: var(--text); }
+
+.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; align-items: start; }
+.two p { color: var(--muted); }
+ul.plain { margin: 0; padding-left: 18px; color: var(--muted); }
+ul.plain li { margin: 6px 0; }
+ul.plain code, p code { font-size: 14px; background: var(--sunken); padding: 1px 5px; border-radius: 4px; color: var(--text); }
+
+table.sizes { width: 100%; border-collapse: collapse; font-size: 14.5px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+table.sizes th, table.sizes td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+table.sizes th { font-weight: 600; background: var(--sunken); }
+table.sizes td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+table.sizes tr:last-child td { border-bottom: 0; }
+table.sizes tr.best td { background: var(--accent-soft); font-weight: 600; }
+.tablewrap { overflow-x: auto; }
+
+footer { padding: 34px 0 48px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
+footer .row { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.theme-toggle { font: inherit; font-size: 13px; background: transparent; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; cursor: pointer; }
+
+@media (max-width: 760px) {
+  .stats, .steps, .two { grid-template-columns: 1fr; }
+  .hero { padding: 32px 0 28px; }
+  nav.links { gap: 12px; font-size: 14px; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="./">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="var(--accent)"/><path d="M9 8v16M9 16h7a5 5 0 0 0 5-5V8M16 16a5 5 0 0 1 5 5v3" stroke="var(--bg)" stroke-width="2.6" fill="none" stroke-linecap="round"/></svg>
+      wt
+    </a>
+    <nav class="links" aria-label="Sections">
+      <a href="#numbers">Numbers</a>
+      <a href="#how">How it works</a>
+      <a href="#agents">Agents</a>
+      <a href="https://github.com/MaTriXy/wt">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="hero">
+      <h1>Git worktrees for agents that cost little disk.</h1>
+      <p class="lede"><code class="mono">wt new</code> makes a worktree that shares disk blocks with the one you're in, gives it the dependencies, build caches and <code class="mono">.env</code> it needs to build and run, and keeps Rust builds in it lean.</p>
+
+      <div class="tabs" role="tablist" aria-label="Install method">
+        <button role="tab" id="tab-brew" aria-selected="true" aria-controls="panel-brew">Homebrew</button>
+        <button role="tab" id="tab-script" aria-selected="false" aria-controls="panel-script" tabindex="-1">Install script</button>
+        <button role="tab" id="tab-agent" aria-selected="false" aria-controls="panel-agent" tabindex="-1">Ask your agent</button>
+      </div>
+      <div role="tabpanel" id="panel-brew" aria-labelledby="tab-brew">
+        <pre class="cmd"><span class="p">$ </span><span data-copy>brew install matrixy/tap/wt</span><button class="copy" type="button">Copy</button></pre>
+        <p class="note">macOS (Apple silicon and Intel) and Linux x86_64. Both tools come built.</p>
+      </div>
+      <div role="tabpanel" id="panel-script" aria-labelledby="tab-script" hidden>
+        <pre class="cmd"><span class="p">$ </span><span data-copy>curl -fsSL https://raw.githubusercontent.com/MaTriXy/wt/main/install.sh | sh</span><button class="copy" type="button">Copy</button></pre>
+        <p class="note">Builds from source without sudo. It checks git, fetches a verified Go if needed, and skips cargo-gc without Rust (<code class="mono">sh -s -- --with-rust</code> installs it).</p>
+      </div>
+      <div role="tabpanel" id="panel-agent" aria-labelledby="tab-agent" hidden>
+        <pre class="cmd"><span data-copy>Install wt and set it up in this repository, following https://raw.githubusercontent.com/MaTriXy/wt/main/AGENTS.md</span><button class="copy" type="button">Copy</button></pre>
+        <p class="note">Paste into Claude Code, Codex or any coding agent. It asks before anything that needs you.</p>
+      </div>
+    </div>
+
+    <section id="numbers" aria-labelledby="numbers-h">
+      <h2 id="numbers-h">Measured</h2>
+      <p class="sub">Apple M5 Max, APFS, warm caches. Disk is the space <code class="mono">df</code> reports used, since <code class="mono">du</code> counts a clone in full.</p>
+      <div class="stats">
+        <div class="stat">
+          <h3>Next.js app, new worktree ready to build</h3>
+          <div class="bar-row"><span>git</span><div class="bar"><span class="plain" style="width:100%"></span><em>493 MiB · 5.9 s</em></div></div>
+          <div class="bar-row"><span>wt</span><div class="bar"><span class="wt" style="width:7.9%"></span><em>39 MiB · 3.6 s</em></div></div>
+          <div class="big">−92% <small>disk</small></div>
+        </div>
+        <div class="stat">
+          <h3>ripgrep, new worktree built</h3>
+          <div class="bar-row"><span>git</span><div class="bar"><span class="plain" style="width:100%"></span><em>287 MiB · 3.5 s</em></div></div>
+          <div class="bar-row"><span>wt</span><div class="bar"><span class="wt" style="width:1.5%"></span><em>1 MiB · 0.23 s</em></div></div>
+          <div class="big">15× <small>faster, 0 crates rebuilt</small></div>
+        </div>
+        <div class="stat">
+          <h3>ripgrep, 2 worktrees × 40 commits built</h3>
+          <div class="bar-row"><span>git</span><div class="bar"><span class="plain" style="width:100%"></span><em>1,219 MiB</em></div></div>
+          <div class="bar-row"><span>wt</span><div class="bar"><span class="wt" style="width:25.5%"></span><em>311 MiB</em></div></div>
+          <div class="big">−74% <small>disk</small></div>
+        </div>
+      </div>
+      <p class="note">Scripts and raw results: <a href="https://github.com/MaTriXy/wt/tree/main/bench">bench/</a>.</p>
+    </section>
+
+    <section id="how" aria-labelledby="how-h">
+      <h2 id="how-h">How it works</h2>
+      <p class="sub">wt wraps two tools, built from source at reviewed, pinned commits and patched in no way, and fixes what goes wrong when they meet.</p>
+      <div class="steps">
+        <div class="step">
+          <div class="n">Checkout</div>
+          <h3>Copy-on-write worktrees</h3>
+          <p><a href="https://github.com/dwisiswant0/git-coworktree">git-coworktree</a> clones unchanged files from your worktree on APFS, btrfs and XFS, so a new worktree takes almost no space until it changes.</p>
+        </div>
+        <div class="step">
+          <div class="n">Ignored files</div>
+          <h3>What the stack needs</h3>
+          <p><code>wt init</code> suggests a <code>.worktreeinclude</code> from your stack: <code>node_modules/</code> for npm, Yarn and Bun, <code>target/</code> for Cargo, <code>.next/cache/</code>, <code>.env</code>. It leaves out what breaks when cloned, like pnpm stores and Python venvs.</p>
+        </div>
+        <div class="step">
+          <div class="n">Builds</div>
+          <h3>Lean Rust targets</h3>
+          <p><a href="https://github.com/leostera/cargo-gc">cargo-gc</a> removes builds that nothing uses any more. <code>wt new</code> drops the cargo-gc records a cloned <code>target/</code> carries, which otherwise kept the source's builds alive: 810 MiB becomes 311 MiB.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="use" aria-labelledby="use-h">
+      <h2 id="use-h">Use</h2>
+      <div class="two">
+        <pre class="cmd"><span class="c"># once per repository</span>
+wt init            <span class="c"># suggest .worktreeinclude</span>
+wt init --write
+wt agents &gt;&gt; AGENTS.md
+
+<span class="c"># every task</span>
+cd "$(wt new fix-login)"
+wt cargo test      <span class="c"># cargo gc test</span>
+wt rm fix-login    <span class="c"># keeps unmerged branches</span></pre>
+        <ul class="plain">
+          <li><code>wt new &lt;name&gt; [&lt;base&gt;]</code> makes branch <code>wt/&lt;name&gt;</code> in <code>&lt;repo&gt;.worktrees/&lt;name&gt;</code> and prints only its path on stdout.</li>
+          <li><code>wt rm &lt;name&gt;</code> refuses while there are uncommitted changes; <code>--force</code> discards them.</li>
+          <li><code>wt cargo …</code> runs <code>cargo gc …</code>, or plain cargo without cargo-gc.</li>
+          <li><code>wt doctor</code> shows what's installed and whether this disk can clone files.</li>
+          <li><code>wt update</code>, or <code>brew upgrade wt</code>.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="agents" aria-labelledby="agents-h">
+      <h2 id="agents-h">Made for agents</h2>
+      <div class="two">
+        <div>
+          <p>Agents that run in parallel each need their own checkout, and a full copy of <code>node_modules/</code> and <code>target/</code> per agent adds up fast. wt is built to be driven by one:</p>
+          <ul class="plain">
+            <li>Every command runs without prompts and fails with a message that says what to do.</li>
+            <li><a href="https://github.com/MaTriXy/wt/blob/main/AGENTS.md">AGENTS.md</a> walks an agent through installing wt for someone and setting up their repository, asking first where it should.</li>
+            <li><code>wt agents</code> prints the section that tells a repository's own agents to work in worktrees.</li>
+          </ul>
+        </div>
+        <pre class="cmd"><span class="c">## Worktrees</span>
+
+This repository uses wt for git worktrees.
+
+- Do separate work in its own worktree:
+  `wt new &lt;name&gt;`. It prints the path
+  on its last line; work there.
+- Build Rust with `wt cargo &lt;command&gt;`.
+- When done, run `wt rm &lt;name&gt;`. Pass
+  `--force` only if the user said to
+  discard the changes.</pre>
+      </div>
+    </section>
+
+    <section id="sizes" aria-labelledby="sizes-h">
+      <h2 id="sizes-h">Why both tools</h2>
+      <p class="sub">Two worktrees of ripgrep, each checking out and building 40 commits. Median of 3 runs; times were within noise.</p>
+      <div class="tablewrap">
+        <table class="sizes">
+          <thead><tr><th scope="col">Setup</th><th scope="col">Disk</th><th scope="col">Crates compiled</th></tr></thead>
+          <tbody>
+            <tr><td><code class="mono">git worktree</code> + cargo</td><td class="num">1,219 MiB</td><td class="num">232</td></tr>
+            <tr><td>git-coworktree + cargo</td><td class="num">969 MiB</td><td class="num">156</td></tr>
+            <tr><td><code class="mono">git worktree</code> + cargo-gc</td><td class="num">600 MiB</td><td class="num">232</td></tr>
+            <tr><td>both, as they are</td><td class="num">810 MiB</td><td class="num">156</td></tr>
+            <tr class="best"><td>wt (both, cargo-gc records reset)</td><td class="num">311 MiB</td><td class="num">156</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="row">
+      <div>MIT licensed. Ships <a href="https://github.com/dwisiswant0/git-coworktree">git-coworktree</a> (Apache-2.0) and <a href="https://github.com/leostera/cargo-gc">cargo-gc</a> (MIT).</div>
+      <button class="theme-toggle" type="button" id="theme">Theme: auto</button>
+    </div>
+  </footer>
+</div>
+<script>
+(function () {
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('[role="tab"]'));
+  function select(tab) {
+    tabs.forEach(function (t) {
+      var on = t === tab;
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+      t.tabIndex = on ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+    });
+  }
+  tabs.forEach(function (t, i) {
+    t.addEventListener('click', function () { select(t); });
+    t.addEventListener('keydown', function (e) {
+      var d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      if (!d) return;
+      var next = tabs[(i + d + tabs.length) % tabs.length];
+      select(next); next.focus();
+    });
+  });
+
+  document.querySelectorAll('.copy').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var text = b.parentNode.querySelector('[data-copy]').textContent;
+      var done = function () { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1500); };
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(text).then(done, function () { b.textContent = 'Select it'; });
+      } else {
+        b.textContent = 'Select it';
+      }
+    });
+  });
+
+  var root = document.documentElement, btn = document.getElementById('theme');
+  var modes = ['auto', 'light', 'dark'];
+  function apply(m) {
+    if (m === 'auto') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', m);
+    btn.textContent = 'Theme: ' + m;
+  }
+  var saved = 'auto';
+  try { saved = localStorage.getItem('wt-theme') || 'auto'; } catch (e) {}
+  apply(saved);
+  btn.addEventListener('click', function () {
+    var m = modes[(modes.indexOf(btn.textContent.slice(7)) + 1) % modes.length];
+    apply(m);
+    try { localStorage.setItem('wt-theme', m); } catch (e) {}
+  });
+})();
+</script>
+</body>
+</html>

@@ -16,6 +16,7 @@
 #                         git-coworktree and cargo-gc (see install.sh --help)
 #   update                pull the latest wt, then install
 #   doctor                show what wt finds
+#   version               print wt's version
 #
 # Worktrees go in <main worktree>.worktrees/<name>, next to the repository,
 # unless WT_DIR names another directory.
@@ -42,6 +43,7 @@ while [ -L "$self" ]; do
 done
 WT_ROOT=$(cd "$(dirname "$self")/.." && pwd -P)
 TOOLS=$WT_ROOT/tools/bin
+WT_VERSION=$(cat "$WT_ROOT/VERSION" 2>/dev/null || echo unknown)
 PATH=$TOOLS:$PATH
 export PATH
 
@@ -51,6 +53,17 @@ usage() {
 
 have() {
 	command -v "$1" >/dev/null 2>&1
+}
+
+# from_release succeeds if this wt came from a release package, such as
+# Homebrew's, rather than a clone: packages have no install.sh.
+from_release() {
+	[ ! -f "$WT_ROOT/install.sh" ]
+}
+
+no_install_from_release() {
+	! from_release ||
+		die "this wt came from a release package; upgrade it with: brew upgrade matrixy/tap/wt"
 }
 
 need_repo() {
@@ -135,8 +148,13 @@ cmd_rm() {
 	git -C "$main" worktree remove $force "$path" ||
 		die "kept $path; commit or stash its changes, or pass --force to discard them"
 	if git -C "$main" show-ref -q --verify "refs/heads/wt/$name"; then
-		git -C "$main" branch -q -d "wt/$name" 2>/dev/null ||
-			note "kept branch wt/$name: it has unmerged commits (git branch -D wt/$name deletes it)"
+		if git -C "$main" branch -q -d "wt/$name" 2>/dev/null; then
+			note "removed $path and branch wt/$name"
+		else
+			note "removed $path; kept branch wt/$name: it has unmerged commits (git branch -D wt/$name deletes it)"
+		fi
+	else
+		note "removed $path"
 	fi
 	rmdir "$(worktree_dir)" 2>/dev/null || true
 }
@@ -158,8 +176,8 @@ This repository uses wt (https://github.com/MaTriXy/wt) for git worktrees.
 - `wt ls` lists worktrees, and `wt doctor` shows what wt finds.
 - Ask before changing `.worktreeinclude`: it lists the ignored files, such as
   dependencies, caches and `.env`, that every new worktree gets.
-- If `wt` isn't found, install it as its AGENTS.md says:
-  `gh api repos/MaTriXy/wt/contents/AGENTS.md -H 'Accept: application/vnd.github.raw'`
+- If `wt` isn't found, install it as
+  https://raw.githubusercontent.com/MaTriXy/wt/main/AGENTS.md says.
 EOF
 }
 
@@ -173,6 +191,7 @@ cmd_cargo() {
 
 cmd_update() {
 	[ $# -eq 0 ] || die "usage: wt update"
+	no_install_from_release
 	git -C "$WT_ROOT" pull -q --ff-only || die "can't fast-forward $WT_ROOT; resolve it there, then run: wt install"
 	note "wt at $(git -C "$WT_ROOT" rev-parse --short HEAD)"
 	exec sh "$WT_ROOT/install.sh"
@@ -193,7 +212,11 @@ can_clone() {
 cmd_doctor() {
 	# shellcheck source=SCRIPTDIR/../pins.env
 	. "$WT_ROOT/pins.env"
-	echo "wt:             $WT_ROOT ($(git -C "$WT_ROOT" rev-parse --short HEAD 2>/dev/null || echo 'not a clone'))"
+	if from_release; then
+		echo "wt:             $WT_VERSION, release package in $WT_ROOT"
+	else
+		echo "wt:             $WT_VERSION, clone in $WT_ROOT at $(git -C "$WT_ROOT" rev-parse --short HEAD 2>/dev/null || echo '?')"
+	fi
 	echo "git:            $(git --version) (needs 2.36 or later)"
 	if have git-coworktree; then
 		echo "git-coworktree: $(command -v git-coworktree) (pinned ${GIT_COWORKTREE_REV%"${GIT_COWORKTREE_REV#???????}"})"
@@ -240,9 +263,10 @@ ls) need_repo && git worktree list ;;
 cargo) cmd_cargo "$@" ;;
 agents) cmd_agents "$@" ;;
 init) need_repo && exec "$WT_ROOT/libexec/suggest-include.sh" "$@" ;;
-install) exec sh "$WT_ROOT/install.sh" "$@" ;;
+install) no_install_from_release && exec sh "$WT_ROOT/install.sh" "$@" ;;
 update) cmd_update "$@" ;;
 doctor) cmd_doctor ;;
+version | --version) echo "wt $WT_VERSION" ;;
 -h | --help | help) usage ;;
 *) die "unknown command: $command; see: wt help" ;;
 esac

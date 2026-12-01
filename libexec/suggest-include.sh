@@ -13,7 +13,7 @@
 set -eu
 
 die() {
-	echo "suggest-include: $*" >&2
+	echo "wt init: $*" >&2
 	exit 1
 }
 
@@ -165,7 +165,7 @@ EOF
 out=$(
 	echo "# .worktreeinclude: ignored files that \"git coworktree add\" places in new"
 	echo "# worktrees, as copy-on-write clones where the file system can clone."
-	echo "# Suggested by contrib/suggest-include. Review it before you commit it."
+	echo "# Suggested by wt init. Review it before you commit it."
 	echo
 	if [ -n "$included" ]; then
 		printf '%s' "$included"

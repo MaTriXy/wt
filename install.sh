@@ -23,8 +23,10 @@
 #   Rust (cargo, cc)     optional, for cargo-gc. Without it, wt works and
 #                        "wt cargo" runs plain cargo. --with-rust installs it.
 #
-# Run from outside a clone (for example piped from "gh api"), it first clones
-# $WT_REPO (default MaTriXy/wt) into $WT_HOME (default ~/.local/share/wt).
+# Run from outside a clone, as in
+#   curl -fsSL https://raw.githubusercontent.com/MaTriXy/wt/main/install.sh | sh
+# it first clones $WT_REPO (default MaTriXy/wt) into $WT_HOME (default
+# ~/.local/share/wt). Homebrew users can instead: brew install matrixy/tap/wt
 
 set -eu
 
@@ -127,12 +129,8 @@ else
 		[ ! -e "$WT_ROOT" ] || die "$WT_ROOT exists and isn't a clone of wt; set WT_HOME"
 		say "cloning $WT_REPO into $WT_ROOT"
 		mkdir -p "$(dirname "$WT_ROOT")"
-		if have gh && gh auth status >/dev/null 2>&1; then
-			gh repo clone "$WT_REPO" "$WT_ROOT" -- -q
-		else
-			git clone -q "git@github.com:$WT_REPO.git" "$WT_ROOT" ||
-				die "can't clone $WT_REPO; it's private: sign in with gh auth login, or set up an SSH key"
-		fi
+		git clone -q "https://github.com/$WT_REPO.git" "$WT_ROOT" ||
+			die "can't clone https://github.com/$WT_REPO.git"
 	fi
 	resolve_bin_dir
 	exec sh "$WT_ROOT/install.sh" ${with_rust:+--with-rust} ${force:+--force} --bin-dir "$bin_dir"
