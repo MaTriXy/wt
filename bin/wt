@@ -11,7 +11,9 @@
 #   ls                    list worktrees
 #   cargo <args>          run "cargo gc <args>", or plain cargo without cargo-gc
 #   init [--write]        suggest a .worktreeinclude for this repository
-#   install               build the pinned git-coworktree and cargo-gc
+#   install [<options>]   check what wt needs and build the pinned
+#                         git-coworktree and cargo-gc (see install.sh --help)
+#   update                pull the latest wt, then install
 #   doctor                show what wt finds
 #
 # Worktrees go in <main worktree>.worktrees/<name>, next to the repository,
@@ -28,15 +30,22 @@ note() {
 	echo "wt: $*" >&2
 }
 
+# Follow links, such as ~/.local/bin/wt, to the clone this script is in.
 self=$0
-[ -L "$self" ] && self=$(readlink "$self")
+while [ -L "$self" ]; do
+	link=$(readlink "$self")
+	case $link in
+	/*) self=$link ;;
+	*) self=$(dirname "$self")/$link ;;
+	esac
+done
 WT_ROOT=$(cd "$(dirname "$self")/.." && pwd -P)
 TOOLS=$WT_ROOT/tools/bin
 PATH=$TOOLS:$PATH
 export PATH
 
 usage() {
-	sed -n '2,20p' "$WT_ROOT/bin/wt" | sed 's/^# \{0,1\}//'
+	awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$WT_ROOT/bin/wt"
 }
 
 have() {
@@ -137,47 +146,30 @@ cmd_cargo() {
 	exec cargo "$@"
 }
 
-cmd_install() {
-	# shellcheck source=SCRIPTDIR/../pins.env
-	. "$WT_ROOT/pins.env"
-	have go || die "install needs go (to build git-coworktree)"
-	have cargo || die "install needs cargo (to build cargo-gc)"
-	build=$WT_ROOT/.build
-	mkdir -p "$build" "$TOOLS"
-
-	fetch "$build/git-coworktree" "$GIT_COWORKTREE_REPO" "$GIT_COWORKTREE_REV"
-	note "building git-coworktree"
-	(cd "$build/git-coworktree" && CGO_ENABLED=0 go build -trimpath -o "$TOOLS/git-coworktree" .)
-
-	fetch "$build/cargo-gc" "$CARGO_GC_REPO" "$CARGO_GC_REV"
-	note "building cargo-gc"
-	(cd "$build/cargo-gc" && cargo build -q --release --locked --target-dir "$build/cargo-gc-target")
-	cp "$build/cargo-gc-target/release/cargo-gc" "$TOOLS/cargo-gc"
-
-	note "installed in $TOOLS"
-	case ":$PATH:" in
-	*":$WT_ROOT/bin:"*) ;;
-	*) note "add $WT_ROOT/bin to PATH to run wt from anywhere" ;;
-	esac
+cmd_update() {
+	[ $# -eq 0 ] || die "usage: wt update"
+	git -C "$WT_ROOT" pull -q --ff-only || die "can't fast-forward $WT_ROOT; resolve it there, then run: wt install"
+	note "wt at $(git -C "$WT_ROOT" rev-parse --short HEAD)"
+	exec sh "$WT_ROOT/install.sh"
 }
 
-# fetch checks out commit rev of repo in dir, and fails unless HEAD is rev.
-fetch() {
-	dir=$1 repo=$2 rev=$3
-	[ -d "$dir/.git" ] || git clone -q "$repo" "$dir"
-	if ! git -C "$dir" cat-file -e "$rev^{commit}" 2>/dev/null; then
-		git -C "$dir" fetch -q origin
-	fi
-	git -C "$dir" -c advice.detachedHead=false checkout -q --detach "$rev"
-	[ "$(git -C "$dir" rev-parse HEAD)" = "$rev" ] || die "$dir is not at $rev"
-	note "$(basename "$dir") at $rev"
+# can_clone succeeds if the filesystem holding directory $1 can clone files.
+can_clone() {
+	probe=$(mktemp "$1/.wt-probe.XXXXXX") || return 1
+	case $(uname -s) in
+	Darwin) cp -c "$probe" "$probe.clone" 2>/dev/null ;;
+	*) cp --reflink=always "$probe" "$probe.clone" 2>/dev/null ;;
+	esac
+	status=$?
+	rm -f "$probe" "$probe.clone"
+	return $status
 }
 
 cmd_doctor() {
 	# shellcheck source=SCRIPTDIR/../pins.env
 	. "$WT_ROOT/pins.env"
-	echo "wt:             $WT_ROOT"
-	echo "git:            $(git --version)"
+	echo "wt:             $WT_ROOT ($(git -C "$WT_ROOT" rev-parse --short HEAD 2>/dev/null || echo 'not a clone'))"
+	echo "git:            $(git --version) (needs 2.36 or later)"
 	if have git-coworktree; then
 		echo "git-coworktree: $(command -v git-coworktree) (pinned ${GIT_COWORKTREE_REV%"${GIT_COWORKTREE_REV#???????}"})"
 	else
@@ -186,12 +178,22 @@ cmd_doctor() {
 	if have cargo-gc; then
 		echo "cargo-gc:       $(command -v cargo-gc) (pinned ${CARGO_GC_REV%"${CARGO_GC_REV#???????}"})"
 	else
-		echo "cargo-gc:       missing; wt cargo runs plain cargo"
+		echo "cargo-gc:       missing; wt cargo runs plain cargo (wt install --with-rust builds it)"
+	fi
+	if have cargo; then
+		echo "cargo:          $(cargo --version)"
+	else
+		echo "cargo:          missing (only needed for Rust projects)"
 	fi
 	if git rev-parse --show-toplevel >/dev/null 2>&1; then
 		root=$(git rev-parse --show-toplevel)
 		echo "repository:     $root"
 		echo "worktrees in:   $(worktree_dir)"
+		if can_clone "$(git rev-parse --git-common-dir)"; then
+			echo "copy-on-write:  yes"
+		else
+			echo "copy-on-write:  no; new worktrees and .worktreeinclude entries are full copies"
+		fi
 		if [ -f "$root/.worktreeinclude" ]; then
 			echo ".worktreeinclude: $(grep -cv '^[[:space:]]*\(#\|$\)' "$root/.worktreeinclude") entries"
 		else
@@ -212,7 +214,8 @@ rm) cmd_rm "$@" ;;
 ls) need_repo && git worktree list ;;
 cargo) cmd_cargo "$@" ;;
 init) need_repo && exec "$WT_ROOT/libexec/suggest-include.sh" "$@" ;;
-install) cmd_install ;;
+install) exec sh "$WT_ROOT/install.sh" "$@" ;;
+update) cmd_update "$@" ;;
 doctor) cmd_doctor ;;
 -h | --help | help) usage ;;
 *) die "unknown command: $command; see: wt help" ;;

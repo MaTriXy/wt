@@ -1,0 +1,29 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck -x install.sh bin/wt libexec/suggest-include.sh tests/test.sh bench/*.sh
+      - name: install
+        run: |
+          sh install.sh --bin-dir "$HOME/bin"
+          echo "$HOME/bin" >>"$GITHUB_PATH"
+      - name: install again skips the builds
+        run: sh install.sh 2>&1 | tee out.txt && grep -q 'git-coworktree is built at its pin' out.txt
+      - name: doctor
+        run: wt doctor
+      - name: test
+        run: sh tests/test.sh

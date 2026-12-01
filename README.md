@@ -12,11 +12,37 @@ Neither is patched. What wt adds:
 - `wt init`: suggests a `.worktreeinclude` from the project's stack (`libexec/suggest-include.sh`).
 - `wt new` deletes the cargo-gc records that a cloned `target/` brings along. They name the source worktree's `Cargo.lock`, so cargo-gc in the new worktree keeps builds that only the source still uses; measured, the two tools together then do worse than cargo-gc alone.
 
-## Setup
+## Install
+
+The repository is private, so sign in first with `gh auth login` (or have an SSH key on GitHub). Then:
 
 ```sh
-wt/bin/wt install          # needs go and cargo; builds into wt/tools/bin
-export PATH="$PWD/wt/bin:$PATH"
+gh repo clone MaTriXy/wt ~/.local/share/wt
+~/.local/share/wt/install.sh               # add --with-rust to also install Rust
+```
+
+Or in one line, which clones into `~/.local/share/wt` itself:
+
+```sh
+gh api repos/MaTriXy/wt/contents/install.sh -H 'Accept: application/vnd.github.raw' | sh
+```
+
+The installer needs no sudo and doesn't edit shell startup files. It links `wt` into `~/.local/bin` (`--bin-dir` picks another directory, which later installs remember) and prints the `PATH` line to add if that directory isn't on `PATH`. It checks:
+
+| Needs | If missing |
+|---|---|
+| macOS or Linux, arm64 or x86_64 | Stops. |
+| git 2.36 or later | Stops, with the command that installs it. |
+| Go, as new as git-coworktree's `go.mod` asks (1.27.4) | Downloads the Go in `pins.env`, checks its SHA-256, builds with it and deletes it. |
+| Rust 1.89 or later and a C linker, for cargo-gc | Skips cargo-gc and says why; `wt cargo` then runs plain cargo. `--with-rust` installs Rust with rustup. |
+
+Run it again, or `wt install`, at any time: it rebuilds a tool only when its pin changed (`--force` rebuilds anyway). `wt update` pulls the latest wt and runs it. `wt doctor` shows what's installed and whether the current repository's filesystem can clone files.
+
+To uninstall, delete `~/.local/bin/wt` and `~/.local/share/wt`.
+
+## Set up a repository
+
+```sh
 cd your-repo
 wt init                    # review the suggestion, then:
 wt init --write            # and commit .worktreeinclude
@@ -56,7 +82,7 @@ In the last case, git-coworktree alone used 969 MiB and cargo-gc alone 600 MiB. 
 ## Tests
 
 ```sh
-sh wt/tests/test.sh        # needs wt install and cargo; 32 checks
+sh tests/test.sh           # needs wt installed with cargo-gc; 32 checks
 ```
 
 ## Limits
