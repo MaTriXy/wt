@@ -1,0 +1,108 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo --version
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      # Cargo 1.100 split the build directory into build/<package>/<hash>/; older Cargo
+      # keeps .fingerprint/, deps/ and build/<package>-<hash>/. Both must keep working.
+      - name: Integration tests against the flat build directory layout (Cargo 1.99)
+        shell: bash
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal
+          CARGO_GC_TEST_CARGO="$(rustup which --toolchain 1.99.1 cargo)" cargo test --locked --test cargo_gc
+      - run: cargo build --release --locked
+      - name: The release binary starts without the Visual C++ Redistributable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/check-windows-binary.ps1 target/release/cargo-gc.exe
+  # The action, used the way another repository would: install, then cargo gc in a project
+  # whose build directory it caches.
+  action:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - id: gc
+        uses: ./
+        with:
+          cache-target: true
+          target-dir: ${{ runner.temp }}/demo/target
+          max-size: 1G
+      - name: cargo gc runs from PATH, with the settings the action exported
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          echo "${{ steps.gc.outputs.version }}, restored: ${{ steps.gc.outputs.restored }}"
+          test "$CARGO_GC_MAX_SIZE" = 1G
+          test "$(cargo gc --version)" = "${{ steps.gc.outputs.version }}"
+          # A restored cache brings demo/target back, so initialize in place.
+          mkdir -p demo && cd demo
+          [ -f Cargo.toml ] || cargo init --quiet --vcs none --name demo
+          cargo gc build 2>&1 | tee build.log
+          cargo gc --dry-run 2>&1 | tee collect.log
+          grep -q "target" collect.log
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.89
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked
+      # Against the oldest Cargo it supports: Cargo 1.95 and older log units from another module.
+      - run: cargo test --locked --test cargo_gc
+  release-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p 'test_*.py'
+      # Release X.Y has its workspace at X.Y.0: this fails for a patch version.
+      - run: python3 scripts/check-release-version.py "$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"].removesuffix(".0"))')"
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+      - run: cargo build --locked
+      - run: bun install --cwd bench --frozen-lockfile
+      - run: bun run --cwd bench test
+  website:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+      - run: bun install --cwd bench --frozen-lockfile
+      - run: bun run --cwd bench typecheck
+      - run: bun install --cwd sites/cargo-gc.leostera.dev --frozen-lockfile
+      - run: bun run --cwd sites/cargo-gc.leostera.dev typecheck
+      - run: bun run --cwd sites/cargo-gc.leostera.dev test
+      - run: bun run --cwd sites/cargo-gc.leostera.dev build

@@ -1,0 +1,4 @@
+# Upstream sources and their dependencies, copied by third_party/vendor.sh.
+# GitHub's language stats leave them out, and git never converts their line
+# endings, which cargo's checksums cover.
+third_party/** linguist-vendored -text

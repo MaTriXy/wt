@@ -1,0 +1,107 @@
+name: ci
+
+on:
+  push:
+    branches: [base]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -race ./...
+
+  reflink-linux:
+    # Loop mounts give the clone tests XFS and btrfs, which reflink, and
+    # ext4 and tmpfs, which must report "unsupported". docs/CONTRIBUTING.md
+    # has the same setup for running them locally.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: mount test filesystems
+        run: |
+          MNT=$RUNNER_TEMP/reflink
+          sudo apt-get update -q
+          sudo apt-get install -q -y xfsprogs btrfs-progs
+          mkdir -p "$MNT"/img "$MNT"/xfs "$MNT"/btrfs "$MNT"/ext4 "$MNT"/tmpfs
+          truncate -s 512M "$MNT"/img/xfs.img "$MNT"/img/btrfs.img "$MNT"/img/ext4.img
+          mkfs.xfs -q -m reflink=1 "$MNT"/img/xfs.img
+          mkfs.btrfs -q "$MNT"/img/btrfs.img
+          mkfs.ext4 -q -F "$MNT"/img/ext4.img
+          for fs in xfs btrfs ext4; do
+            sudo mount -o loop "$MNT/img/$fs.img" "$MNT/$fs"
+          done
+          sudo mount -t tmpfs -o size=256m tmpfs "$MNT"/tmpfs
+          sudo chown "$(id -u):$(id -g)" "$MNT"/xfs "$MNT"/btrfs "$MNT"/ext4 "$MNT"/tmpfs
+      - name: test internal/reflink
+        run: |
+          MNT=$RUNNER_TEMP/reflink
+          export COWORKTREE_TEST_REFLINK_DIRS="$MNT/xfs:$MNT/btrfs"
+          export COWORKTREE_TEST_NOREFLINK_DIRS="$MNT/ext4:$MNT/tmpfs"
+          go test -race -v -count=1 ./internal/reflink
+      - name: test seeding on each filesystem
+        # The parity tests clone where TMPDIR is, so each run exercises one
+        # filesystem. The cross-filesystem scenario puts its target on another.
+        run: |
+          MNT=$RUNNER_TEMP/reflink
+          for fs in xfs btrfs ext4 tmpfs; do
+            other=ext4
+            if [ "$fs" = ext4 ]; then other=tmpfs; fi
+            mkdir -p "$MNT/$fs/tmp" "$MNT/$other/xdev-$fs"
+            echo "::group::$fs"
+            TMPDIR="$MNT/$fs/tmp" COWORKTREE_TEST_XDEV_DIR="$MNT/$other/xdev-$fs" go test -race -count=1 .
+            echo "::endgroup::"
+          done
+
+  lint:
+    # Lint checks the change against its base, and only a pull request has one.
+    # Each OS lints its own build-tagged files.
+    if: github.event_name == 'pull_request'
+    name: lint (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # --new-from-rev needs the base revision in the clone.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          args: --default=all --new-from-rev=${{ github.event.pull_request.base.sha }}
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: shellcheck contrib scripts
+        run: shellcheck contrib/*/*.sh
