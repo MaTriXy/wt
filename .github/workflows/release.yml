@@ -1,8 +1,9 @@
 name: release
 
-# A tag v<VERSION> builds the packages, publishes a GitHub release and, when the
-# HOMEBREW_TAP_TOKEN secret is set, updates Formula/wt.rb in MaTriXy/homebrew-tap.
-# Run it by hand to build the packages without releasing.
+# A tag v<VERSION> builds and tests the packages, publishes a GitHub release
+# with build provenance and, when the HOMEBREW_TAP_TOKEN secret is set, updates
+# Formula/wt.rb in MaTriXy/homebrew-tap. Run it by hand to build and test the
+# packages without releasing.
 on:
   push:
     tags: ["v*"]
@@ -14,34 +15,48 @@ permissions:
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
         include:
-          - { os: darwin, arch: arm64, runner: macos-15, native: true }
-          - { os: darwin, arch: amd64, runner: macos-15, native: false }
-          - { os: linux, arch: amd64, runner: ubuntu-24.04, native: true }
+          - { os: darwin, arch: arm64, runner: macos-15 }
+          - { os: darwin, arch: amd64, runner: macos-15-intel }
+          - { os: linux, arch: amd64, runner: ubuntu-24.04 }
+          - { os: linux, arch: arm64, runner: ubuntu-24.04-arm }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Read the Go version from pins.env
         run: . ./pins.env && echo "GO_VERSION=$GO_VERSION" >>"$GITHUB_ENV"
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
+      - name: Rust
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl -fsSL --proto '=https' --tlsv1.2 https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path
+            echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
+          fi
       - name: Build
         run: sh release/build.sh ${{ matrix.os }} ${{ matrix.arch }} dist
-      - name: Check the package runs
-        if: matrix.native
+      - name: Test the package
         run: |
           mkdir -p pkg/libexec pkg/bin
           tar -xzf dist/wt-${{ matrix.os }}-${{ matrix.arch }}.tar.gz -C pkg/libexec
           ln -s ../libexec/bin/wt pkg/bin/wt
           pkg/bin/wt version
-          pkg/libexec/tools/bin/git-coworktree --help >/dev/null
-          pkg/libexec/tools/bin/cargo-gc --help >/dev/null
+          for tool in pkg/libexec/tools/bin/git-coworktree pkg/libexec/tools/bin/cargo-gc; do
+            file "$tool"
+            "$tool" --help >/dev/null
+            if [ "$(uname -s)" = Linux ] && file "$tool" | grep -q 'dynamically linked'; then
+              echo "::error::$tool isn't static"
+              exit 1
+            fi
+          done
           git init -q repo && (cd repo && ../pkg/bin/wt doctor)
-      - uses: actions/upload-artifact@v4
+          WT="$PWD/pkg/bin/wt" sh tests/test.sh
+      - uses: actions/upload-artifact@v7
         with:
           name: wt-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/*.tar.gz
@@ -53,11 +68,13 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Check the tag matches VERSION
         run: test "${GITHUB_REF_NAME#v}" = "$(cat VERSION)"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -66,9 +83,12 @@ jobs:
         run: |
           cd dist
           sha256sum wt-*.tar.gz | tee checksums.txt
-          for p in darwin-arm64 darwin-amd64 linux-amd64; do
+          for p in darwin-arm64 darwin-amd64 linux-amd64 linux-arm64; do
             echo "${p/-/_}=$(sha256sum "wt-$p.tar.gz" | cut -d ' ' -f 1)" >>"$GITHUB_OUTPUT"
           done
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/wt-*.tar.gz
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -79,6 +99,7 @@ jobs:
           DARWIN_ARM64_SHA: ${{ steps.sha.outputs.darwin_arm64 }}
           DARWIN_AMD64_SHA: ${{ steps.sha.outputs.darwin_amd64 }}
           LINUX_AMD64_SHA: ${{ steps.sha.outputs.linux_amd64 }}
+          LINUX_ARM64_SHA: ${{ steps.sha.outputs.linux_arm64 }}
         run: |
           if [ -z "$TAP_TOKEN" ]; then
             echo "::warning::HOMEBREW_TAP_TOKEN isn't set, so Formula/wt.rb in MaTriXy/homebrew-tap wasn't updated"
@@ -92,4 +113,5 @@ jobs:
                   \"formula\": \"wt\", \"version\": \"${GITHUB_REF_NAME#v}\",
                   \"darwin_arm64_sha256\": \"$DARWIN_ARM64_SHA\",
                   \"darwin_amd64_sha256\": \"$DARWIN_AMD64_SHA\",
-                  \"linux_amd64_sha256\": \"$LINUX_AMD64_SHA\"}}"
+                  \"linux_amd64_sha256\": \"$LINUX_AMD64_SHA\",
+                  \"linux_arm64_sha256\": \"$LINUX_ARM64_SHA\"}}"

@@ -14,30 +14,37 @@ Website: https://matrixy.github.io/wt/
 
 ## Install
 
-With Homebrew, on macOS (Apple silicon or Intel) or Linux (x86_64):
+wt runs on macOS (Apple silicon or Intel) and Linux (x86_64 or arm64, any distribution: the Linux binaries are static). Every release ships both tools prebuilt, so installing needs no Go, Rust or compiler, only git 2.36 or later.
+
+With Homebrew:
 
 ```sh
 brew install matrixy/tap/wt
 ```
 
-Or with the install script, which builds from source and needs no sudo:
+Or with the install script, without sudo:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/MaTriXy/wt/main/install.sh | sh
 ```
 
-The script clones wt into `~/.local/share/wt`, links `wt` into `~/.local/bin` and prints the `PATH` line to add if that directory isn't on `PATH`. It doesn't edit shell startup files. Before building, it checks what wt needs:
+The script downloads the latest release's package for this platform, checks its SHA-256 against the release's `checksums.txt`, unpacks it into `~/.local/share/wt` and links `wt` into `~/.local/bin`. If that directory isn't on `PATH`, it prints the line to add; it doesn't edit shell startup files. `--version <v>` installs another release, `--bin-dir` links elsewhere (later installs remember it) and `WT_HOME` installs elsewhere. `wt update` installs the newest release; Homebrew installs update with `brew upgrade wt`.
+
+Each release also carries [build provenance](https://github.com/MaTriXy/wt/attestations) from GitHub Actions: `gh attestation verify wt-darwin-arm64.tar.gz -R MaTriXy/wt`.
+
+To uninstall: `brew uninstall wt`, or delete the `wt` link and `~/.local/share/wt`.
+
+### From source
+
+Everything wt builds is in this repository: [`third_party/`](third_party/README.md) holds git-coworktree and cargo-gc at their pinned commits, with every Go module and Rust crate they depend on, so a build downloads no source code. `… | sh -s -- --from-source` clones wt and builds there; in a clone, `sh install.sh` does the same. It checks what the build needs first:
 
 | Needs | If missing |
 |---|---|
-| macOS or Linux, arm64 or x86_64 | Stops. |
 | git 2.36 or later | Stops, with the command that installs it. |
-| Go 1.27.4 or later, to build git-coworktree | Downloads the Go in `pins.env`, checks its SHA-256, builds with it and deletes it. |
-| Rust 1.89 or later and a C linker, to build cargo-gc | Skips cargo-gc and says why; `wt cargo` then runs plain cargo. `--with-rust` (`… \| sh -s -- --with-rust`) installs Rust with rustup. |
+| Go 1.27.4 or later, for git-coworktree | Downloads the Go in `pins.env`, checks its SHA-256, builds with it and deletes it. |
+| Rust 1.89 or later and a C linker, for cargo-gc | Skips cargo-gc and says why; `wt cargo` then runs plain cargo. `--with-rust` installs Rust with rustup. |
 
-`--bin-dir` links elsewhere, and later installs remember it; `WT_HOME` clones elsewhere. `wt update` pulls the latest wt and rebuilds a tool only if its pin changed. Homebrew installs update with `brew upgrade wt` instead.
-
-To uninstall: `brew uninstall wt`, or delete the `wt` link and `~/.local/share/wt`.
+In a clone, `wt update` pulls and rebuilds a tool only if its pin changed.
 
 ## Set up a repository
 
@@ -72,7 +79,7 @@ Install wt and set it up in this repository, following https://raw.githubusercon
 
 ## How it works
 
-wt wraps two tools, built from source at reviewed commits pinned in [`pins.env`](pins.env), and patches neither:
+wt wraps two tools, built from the sources in [`third_party/`](third_party/README.md) at reviewed commits pinned in [`pins.env`](pins.env), and patches neither:
 
 - [git-coworktree](https://github.com/dwisiswant0/git-coworktree) (Apache-2.0) is `git worktree add` with copy-on-write clones on APFS, btrfs and XFS. It also places the ignored files that `.worktreeinclude` lists.
 - [cargo-gc](https://github.com/leostera/cargo-gc) (MIT) runs cargo and removes outdated units and superseded object files from `target/`.
@@ -99,18 +106,20 @@ In the last case, git-coworktree alone used 969 MiB and cargo-gc alone 600 MiB. 
 
 - Copy-on-write needs APFS, btrfs or XFS. Elsewhere, such as ext4, worktrees and `.worktreeinclude` entries cost their full size. A cloned `target/` still saves the dependencies, but the worktree's own crates compile once, because git checked their sources out anew.
 - `wt new` resets cargo-gc records only in `target/` directories inside the worktree, not in a `CARGO_TARGET_DIR` elsewhere.
-- Measured on small projects on macOS. CI runs the installer, the Homebrew install and the tests on Linux (ext4) and macOS.
-- Homebrew packages exist for macOS arm64 and x86_64, and Linux x86_64. Elsewhere, use the install script.
+- Measured on small projects on macOS. CI builds and tests every package on its own platform, and the Homebrew and script installs on Linux (ext4) and macOS.
+- No Windows: wt is a POSIX shell script.
 
 ## Develop
 
 ```sh
+sh install.sh              # builds the tools from third_party/ into tools/bin
 sh tests/test.sh           # needs wt installed with cargo-gc; 34 checks
-sh release/build.sh darwin arm64 dist   # a release package, as Homebrew installs it
+sh release/build.sh darwin arm64 dist   # a release package, offline from third_party/
+sh third_party/vendor.sh   # after changing a pin in pins.env: copy the new sources in
 ```
 
-A tag `v<VERSION>` builds the packages for each platform, publishes a GitHub release and updates the formula in [MaTriXy/homebrew-tap](https://github.com/MaTriXy/homebrew-tap).
+A tag `v<VERSION>` builds and tests the packages on each platform, publishes a GitHub release and updates the formula in [MaTriXy/homebrew-tap](https://github.com/MaTriXy/homebrew-tap).
 
 ## License
 
-MIT. Release packages also contain git-coworktree (Apache-2.0), cargo-gc (MIT) and the license texts of everything they link, in `licenses/`.
+MIT. `third_party/` holds git-coworktree (Apache-2.0), cargo-gc (MIT) and their dependencies under their own licenses. Release packages contain the license texts of everything they link, in `licenses/`.

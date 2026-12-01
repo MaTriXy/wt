@@ -12,9 +12,9 @@
 #   cargo <args>          run "cargo gc <args>", or plain cargo without cargo-gc
 #   init [--write]        suggest a .worktreeinclude for this repository
 #   agents                print a section for this repository's AGENTS.md
-#   install [<options>]   check what wt needs and build the pinned
-#                         git-coworktree and cargo-gc (see install.sh --help)
-#   update                pull the latest wt, then install
+#   install [<options>]   reinstall or repair wt (see install.sh --help)
+#   update                update to the latest release, or, in a clone, pull
+#                         and rebuild what changed
 #   doctor                show what wt finds
 #   version               print wt's version
 #
@@ -55,14 +55,22 @@ have() {
 	command -v "$1" >/dev/null 2>&1
 }
 
-# from_release succeeds if this wt came from a release package, such as
-# Homebrew's, rather than a clone: packages have no install.sh.
-from_release() {
-	[ ! -f "$WT_ROOT/install.sh" ]
+# install_kind prints how this wt was installed: "clone" (a clone of wt, whose
+# tools install.sh builds from third_party/), "script" (a release package that
+# install.sh unpacked) or "package" (a release package that another installer,
+# such as Homebrew, manages).
+install_kind() {
+	if [ -d "$WT_ROOT/third_party" ]; then
+		echo clone
+	elif [ -f "$WT_ROOT/.installed-by" ]; then
+		echo script
+	else
+		echo package
+	fi
 }
 
-no_install_from_release() {
-	! from_release ||
+no_install_from_package() {
+	[ "$(install_kind)" != package ] ||
 		die "this wt came from a release package; upgrade it with: brew upgrade matrixy/tap/wt"
 }
 
@@ -191,7 +199,8 @@ cmd_cargo() {
 
 cmd_update() {
 	[ $# -eq 0 ] || die "usage: wt update"
-	no_install_from_release
+	no_install_from_package
+	[ "$(install_kind)" = clone ] || exec sh "$WT_ROOT/install.sh"
 	git -C "$WT_ROOT" pull -q --ff-only || die "can't fast-forward $WT_ROOT; resolve it there, then run: wt install"
 	note "wt at $(git -C "$WT_ROOT" rev-parse --short HEAD)"
 	exec sh "$WT_ROOT/install.sh"
@@ -212,11 +221,11 @@ can_clone() {
 cmd_doctor() {
 	# shellcheck source=SCRIPTDIR/../pins.env
 	. "$WT_ROOT/pins.env"
-	if from_release; then
-		echo "wt:             $WT_VERSION, release package in $WT_ROOT"
-	else
-		echo "wt:             $WT_VERSION, clone in $WT_ROOT at $(git -C "$WT_ROOT" rev-parse --short HEAD 2>/dev/null || echo '?')"
-	fi
+	case $(install_kind) in
+	clone) echo "wt:             $WT_VERSION, clone in $WT_ROOT at $(git -C "$WT_ROOT" rev-parse --short HEAD 2>/dev/null || echo '?')" ;;
+	script) echo "wt:             $WT_VERSION, release installed by install.sh in $WT_ROOT (wt update updates it)" ;;
+	package) echo "wt:             $WT_VERSION, release package in $WT_ROOT (brew upgrade matrixy/tap/wt updates it)" ;;
+	esac
 	echo "git:            $(git --version) (needs 2.36 or later)"
 	if have git-coworktree; then
 		echo "git-coworktree: $(command -v git-coworktree) (pinned ${GIT_COWORKTREE_REV%"${GIT_COWORKTREE_REV#???????}"})"
@@ -263,7 +272,7 @@ ls) need_repo && git worktree list ;;
 cargo) cmd_cargo "$@" ;;
 agents) cmd_agents "$@" ;;
 init) need_repo && exec "$WT_ROOT/libexec/suggest-include.sh" "$@" ;;
-install) no_install_from_release && exec sh "$WT_ROOT/install.sh" "$@" ;;
+install) no_install_from_package && exec sh "$WT_ROOT/install.sh" "$@" ;;
 update) cmd_update "$@" ;;
 doctor) cmd_doctor ;;
 version | --version) echo "wt $WT_VERSION" ;;

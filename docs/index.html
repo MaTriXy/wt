@@ -180,11 +180,11 @@ footer .row { display: flex; justify-content: space-between; gap: 16px; flex-wra
       </div>
       <div role="tabpanel" id="panel-brew" aria-labelledby="tab-brew">
         <pre class="cmd"><span class="p">$ </span><span data-copy>brew install matrixy/tap/wt</span><button class="copy" type="button">Copy</button></pre>
-        <p class="note">macOS (Apple silicon and Intel) and Linux x86_64. Both tools come built.</p>
+        <p class="note">macOS (Apple silicon and Intel) and Linux (x86_64 and arm64). Both tools come prebuilt.</p>
       </div>
       <div role="tabpanel" id="panel-script" aria-labelledby="tab-script" hidden>
         <pre class="cmd"><span class="p">$ </span><span data-copy>curl -fsSL https://raw.githubusercontent.com/MaTriXy/wt/main/install.sh | sh</span><button class="copy" type="button">Copy</button></pre>
-        <p class="note">Builds from source without sudo. It checks git, fetches a verified Go if needed, and skips cargo-gc without Rust (<code class="mono">sh -s -- --with-rust</code> installs it).</p>
+        <p class="note">No sudo, and no Go or Rust: it downloads the release for your platform, checks its SHA-256 and links <code class="mono">wt</code> into <code class="mono">~/.local/bin</code>. Add <code class="mono">sh -s -- --from-source</code> to build it yourself from the sources in the repository.</p>
       </div>
       <div role="tabpanel" id="panel-agent" aria-labelledby="tab-agent" hidden>
         <pre class="cmd"><span data-copy>Install wt and set it up in this repository, following https://raw.githubusercontent.com/MaTriXy/wt/main/AGENTS.md</span><button class="copy" type="button">Copy</button></pre>
@@ -220,7 +220,7 @@ footer .row { display: flex; justify-content: space-between; gap: 16px; flex-wra
 
     <section id="how" aria-labelledby="how-h">
       <h2 id="how-h">How it works</h2>
-      <p class="sub">wt wraps two tools, built from source at reviewed, pinned commits and patched in no way, and fixes what goes wrong when they meet.</p>
+      <p class="sub">wt wraps two tools and fixes what goes wrong when they meet. Their sources, at reviewed commits and with every dependency, are in the repository, unpatched, and every release is built from them.</p>
       <div class="steps">
         <div class="step">
           <div class="n">Checkout</div>

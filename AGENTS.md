@@ -8,33 +8,31 @@ To read this file without a clone: `curl -fsSL https://raw.githubusercontent.com
 
 No step prompts. Each command exits non-zero on failure, with a message that says what's wrong.
 
-1. **Is wt there already?** Run `command -v wt`. If it prints a path, run `wt update`: a Homebrew install says to run `brew upgrade wt` instead, so run that. Then skip to step 6.
-2. **Pick a method.** If `command -v brew` prints a path, use Homebrew (step 3). Otherwise, use the install script (step 4).
-3. **Homebrew.** Run `brew install matrixy/tap/wt`. The packages are for macOS arm64 and x86_64 and Linux x86_64; elsewhere, use step 4. Both tools come built, so no Go or Rust is needed. Skip to step 6.
-4. **Install script.** Run `command -v cargo`.
-   - If cargo is missing and the person works on Rust projects, ask before you add `--with-rust`. It installs rustup and a stable toolchain, about 500 MB, in `$RUSTUP_HOME` and `$CARGO_HOME` (default `~/.rustup` and `~/.cargo`). Without Rust, wt works, but cargo-gc isn't built.
-   - Then run:
+1. **Is wt there already?** Run `command -v wt`. If it prints a path, run `wt update`: a Homebrew install says to run `brew upgrade wt` instead, so run that. Then skip to step 5.
+2. **Pick a method.** If `command -v brew` prints a path, use Homebrew (step 3). Otherwise, use the install script (step 4). Both install release packages with git-coworktree and cargo-gc prebuilt, for macOS arm64 and x86_64 and Linux x86_64 and arm64: no Go, Rust or compiler is needed.
+3. **Homebrew.** Run `brew install matrixy/tap/wt`. Skip to step 5.
+4. **Install script.** Run:
 
    ```sh
    curl -fsSL https://raw.githubusercontent.com/MaTriXy/wt/main/install.sh | sh
-   # with Rust:
-   curl -fsSL https://raw.githubusercontent.com/MaTriXy/wt/main/install.sh | sh -s -- --with-rust
    ```
 
-   It clones wt into `$WT_HOME` (default `~/.local/share/wt`) and links `wt` into `$WT_BIN_DIR` or `--bin-dir` (default `~/.local/bin`). If go is missing or older than 1.27.4, it downloads Go from go.dev, checks the download's SHA-256, builds with it and deletes it. Expect 15 to 60 seconds.
-5. **PATH.** If the output says `add to PATH`, run the `export` line it prints for this session. That line can name two directories, the bin directory and, after `--with-rust`, Cargo's. Ask before you add the line to the person's shell startup file; the installer never edits it.
-6. **Check.** Run `wt doctor`. It should show a path for `git-coworktree`, and one for `cargo-gc` after a Homebrew install or when cargo is installed. Inside a repository it adds the `repository`, `worktrees in`, `copy-on-write` and `.worktreeinclude` lines. Outside one, their absence is normal.
+   It downloads the latest release's package for this platform, checks its SHA-256, unpacks it into `$WT_HOME` (default `~/.local/share/wt`) and links `wt` into `$WT_BIN_DIR` or `--bin-dir` (default `~/.local/bin`). It takes seconds. If the output says `add to PATH`, run the `export` line it prints for this session. Ask before you add that line to the person's shell startup file; the installer never edits it.
+5. **Check.** Run `wt doctor`. It should show a path for `git-coworktree` and for `cargo-gc`. Inside a repository it adds the `repository`, `worktrees in`, `copy-on-write` and `.worktreeinclude` lines. Outside one, their absence is normal.
+
+Build from source only if the person asks: `… | sh -s -- --from-source`. It clones wt and builds both tools from `third_party/`, which needs Go (downloaded and checked if missing) and, for cargo-gc, Rust and a C linker. Ask before adding `--with-rust`, which installs rustup and a stable toolchain, about 500 MB, in `~/.rustup` and `~/.cargo`.
 
 If something fails:
 
 | Output | What to do |
 |---|---|
 | `git X is too old` or `git is missing` | Tell the person the command the message names. It needs them, or sudo. |
-| `rustc X is older than ...` | Run `rustup update`, then `wt install`. |
-| `cc (a C linker) is missing` | Tell the person the command the message names. It needs sudo. |
 | `... exists and isn't a link` | Something else named `wt` is in the bin directory. Ask the person, or pass `--bin-dir`. |
-| `can't download` or a SHA-256 mismatch for Go | Retry once. If it persists, report it. Don't work around the check. |
+| `... exists and isn't a wt install` | Something else is in `$WT_HOME`. Ask the person, or set `WT_HOME`. |
+| `can't download`, `can't reach` or a SHA-256 mismatch | Retry once. If it persists, report it. Don't work around the check. |
 | `this wt came from a release package` | It's a Homebrew install: `brew upgrade wt`. |
+| From source: `rustc X is older than ...` | Run `rustup update`, then `wt install`. |
+| From source: `cc (a C linker) is missing` | Tell the person the command the message names. It needs sudo. |
 
 To uninstall: `brew uninstall wt`; or delete the `wt` link and `$WT_HOME`. Ask before you also remove Rust (`rustup self uninstall`) or a `PATH` line added to a startup file.
 
@@ -58,13 +56,13 @@ Do this once per repository, in its main worktree. Commit nothing without the pe
 
 ## Change wt itself
 
-- The commands are POSIX `sh`. Run `shellcheck -x -S style install.sh bin/wt libexec/suggest-include.sh tests/test.sh bench/*.sh release/build.sh`. CI's shellcheck is older and stricter.
-- Run `sh tests/test.sh` after a change. It needs wt installed with cargo-gc, and tests this clone's `bin/wt` unless `WT` names another.
+- The commands are POSIX `sh`. Run `shellcheck -x -S style install.sh bin/wt libexec/suggest-include.sh tests/test.sh bench/*.sh release/build.sh third_party/vendor.sh`. CI's shellcheck is older and stricter.
+- In a clone, `sh install.sh` builds the tools from `third_party/` into `tools/bin`. Run `sh tests/test.sh` after a change. It needs wt installed with cargo-gc, and tests this clone's `bin/wt` unless `WT` names another.
 - CI (`.github/workflows/`):
-  - `test.yml` runs shellcheck, the installer and the tests on Linux.
-  - `release.yml` builds the packages with `release/build.sh`. A tag `v<VERSION>` also publishes them and updates the Homebrew formula.
-  - `brew.yml` installs from the tap and tests that install.
-- To release: bump `VERSION`, commit, then tag `v<VERSION>` and push the tag.
-- `pins.env` pins each tool to a reviewed commit. Change a pin only after reviewing the new commit. If its `go.mod` asks for a newer Go, update `GO_VERSION` and all four checksums from `https://go.dev/dl/?mode=json`.
-- Patch neither tool. What wt adds lives in `bin/wt`, `install.sh`, `libexec/` and `release/`.
+  - `test.yml` runs shellcheck, checks that `third_party/` is what `third_party/vendor.sh` makes from `pins.env`, and builds from source and runs the tests on Linux and macOS.
+  - `release.yml` builds each package with `release/build.sh` on its own platform and runs the tests against it. A tag `v<VERSION>` also publishes them with build provenance and updates the Homebrew formula.
+  - `released.yml` installs the latest release with Homebrew and with the install script, and tests both. Run it after a release.
+- To release: bump `VERSION`, commit, then tag `v<VERSION>` and push the tag. Without the `HOMEBREW_TAP_TOKEN` secret, update `Formula/wt.rb` in MaTriXy/homebrew-tap by hand: the version and the four sha256 lines from `checksums.txt`, in the formula's order: darwin-arm64, darwin-amd64, linux-amd64, linux-arm64.
+- `third_party/` holds both tools at their pins in `pins.env`, with their dependencies. Change a pin only after reviewing the new commit, then run `sh third_party/vendor.sh` (it needs go, cargo and the network) and commit with `git add -f third_party`. If the new `go.mod` asks for a newer Go, update `GO_VERSION` and all four checksums from `https://go.dev/dl/?mode=json`.
+- Patch neither tool, and never edit `third_party/` by hand. What wt adds lives in `bin/wt`, `install.sh`, `libexec/` and `release/`.
 - If a change could affect the numbers, rerun the scripts in `bench/` and update `README.md`, `bench/README.md` and `docs/index.html`.

@@ -2,9 +2,10 @@
 
 usage: licenses.py <src-dir> <go-modules.tsv> <cargo-metadata.json> <out-dir>
 
-<src-dir> holds the git-coworktree and cargo-gc checkouts. <go-modules.tsv> is
-`go list -deps` output for git-coworktree: path, version and directory of each
-module. <cargo-metadata.json> is `cargo metadata --filter-platform` for
+<src-dir> is third_party/, with git-coworktree and cargo-gc. <go-modules.tsv>
+is `go list -deps` output for git-coworktree: path, version and directory of
+each module. Built from vendor/, Go reports no directory; the module's files
+are then in git-coworktree/vendor/<path>. <cargo-metadata.json> is `cargo metadata --filter-platform` for
 cargo-gc; only crates reached through normal (not build or dev) dependencies
 are linked into the binary, so only those are listed.
 
@@ -51,6 +52,8 @@ def main():
             if len(parts) != 3 or not parts[1]:
                 continue  # the main module has no version
             path, version, directory = parts
+            if not directory:
+                directory = os.path.join(src, "git-coworktree", "vendor", path)
             files = copy_licenses(directory, os.path.join(out, "go", safe(path)))
             rows.append((f"{path} (Go)", version, "see files", files))
 

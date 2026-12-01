@@ -1,7 +1,8 @@
-name: brew
+name: released
 
-# Installs wt from MaTriXy/homebrew-tap the way users do, then runs the formula's
-# test and this repository's tests against it.
+# Installs the latest release the two ways users do, with Homebrew from
+# MaTriXy/homebrew-tap and with install.sh piped to sh, then runs this
+# repository's tests against each install. Run it after a release.
 on:
   workflow_dispatch:
   schedule:
@@ -15,14 +16,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, ubuntu-24.04]
+        runner: [macos-15, ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Put brew on PATH (Linux)
         if: runner.os == 'Linux'
-        run: echo "/home/linuxbrew/.linuxbrew/bin" >>"$GITHUB_PATH"
+        run: |
+          if [ ! -x /home/linuxbrew/.linuxbrew/bin/brew ]; then
+            NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+          fi
+          echo "/home/linuxbrew/.linuxbrew/bin" >>"$GITHUB_PATH"
+      - name: Rust, for the tests
+        run: command -v cargo || { curl -fsSL --proto '=https' --tlsv1.2 https://sh.rustup.rs | sh -s -- -y --profile minimal && echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"; }
       - name: brew install matrixy/tap/wt
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -41,3 +48,25 @@ jobs:
           grep -q 'brew upgrade matrixy/tap/wt' err.txt
       - name: tests against the brew install
         run: WT="$(brew --prefix)/bin/wt" sh tests/test.sh
+
+  script:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust, for the tests
+        run: command -v cargo || { curl -fsSL --proto '=https' --tlsv1.2 https://sh.rustup.rs | sh -s -- -y --profile minimal && echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"; }
+      - name: install.sh piped to sh, as from curl
+        run: |
+          sh -s -- --bin-dir "$HOME/bin" <install.sh
+          echo "$HOME/bin" >>"$GITHUB_PATH"
+      - name: doctor
+        run: wt doctor | tee out.txt && grep -q 'release installed by install.sh' out.txt
+      - name: wt update finds it current
+        run: wt update 2>&1 | tee out.txt && grep -q 'is installed' out.txt
+      - name: tests against the install
+        run: WT="$HOME/bin/wt" sh tests/test.sh
