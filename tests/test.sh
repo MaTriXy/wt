@@ -47,6 +47,8 @@ git commit -qm init
 
 check "source build leaves cargo-gc records" test -d target/debug/.cargo-gc
 check "wt init --write writes .worktreeinclude" "$WT" init --write
+# shellcheck disable=SC2016 # $1 expands in the inner shell.
+check "wt agents prints a section that names wt new" sh -c '"$1" agents | grep -q "wt new <name>"' _ "$WT"
 for entry in /target/ /node_modules/ /.env; do
 	check "suggestion lists $entry" grep -qx "$entry" .worktreeinclude
 done

@@ -11,6 +11,7 @@
 #   ls                    list worktrees
 #   cargo <args>          run "cargo gc <args>", or plain cargo without cargo-gc
 #   init [--write]        suggest a .worktreeinclude for this repository
+#   agents                print a section for this repository's AGENTS.md
 #   install [<options>]   check what wt needs and build the pinned
 #                         git-coworktree and cargo-gc (see install.sh --help)
 #   update                pull the latest wt, then install
@@ -140,6 +141,28 @@ cmd_rm() {
 	rmdir "$(worktree_dir)" 2>/dev/null || true
 }
 
+cmd_agents() {
+	[ $# -eq 0 ] || die "usage: wt agents"
+	cat <<'EOF'
+## Worktrees
+
+This repository uses wt (https://github.com/MaTriXy/wt) for git worktrees.
+
+- Do separate work in its own worktree: `wt new <name>`. It makes branch
+  `wt/<name>` and prints the worktree's path on its last line; work there.
+- Build Rust with `wt cargo <command>`, such as `wt cargo build` or
+  `wt cargo test`. It keeps `target/` small.
+- When done, run `wt rm <name>`. It refuses while the worktree has
+  uncommitted changes; pass `--force` only if the user said to discard them.
+  It keeps the branch if it isn't merged.
+- `wt ls` lists worktrees, and `wt doctor` shows what wt finds.
+- Ask before changing `.worktreeinclude`: it lists the ignored files, such as
+  dependencies, caches and `.env`, that every new worktree gets.
+- If `wt` isn't found, install it as its AGENTS.md says:
+  `gh api repos/MaTriXy/wt/contents/AGENTS.md -H 'Accept: application/vnd.github.raw'`
+EOF
+}
+
 cmd_cargo() {
 	if have cargo-gc; then
 		exec cargo gc "$@"
@@ -215,6 +238,7 @@ new) cmd_new "$@" ;;
 rm) cmd_rm "$@" ;;
 ls) need_repo && git worktree list ;;
 cargo) cmd_cargo "$@" ;;
+agents) cmd_agents "$@" ;;
 init) need_repo && exec "$WT_ROOT/libexec/suggest-include.sh" "$@" ;;
 install) exec sh "$WT_ROOT/install.sh" "$@" ;;
 update) cmd_update "$@" ;;

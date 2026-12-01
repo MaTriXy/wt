@@ -9,8 +9,13 @@ It wraps two tools, built from source at reviewed commits (`pins.env`):
 
 Neither is patched. What wt adds:
 
+- `install.sh`: checks what wt needs and adds what it can without sudo (see [Install](#install)).
+
 - `wt init`: suggests a `.worktreeinclude` from the project's stack (`libexec/suggest-include.sh`).
+- `wt agents`: prints a section that tells a repository's agents how to use wt.
 - `wt new` deletes the cargo-gc records that a cloned `target/` brings along. They name the source worktree's `Cargo.lock`, so cargo-gc in the new worktree keeps builds that only the source still uses; measured, the two tools together then do worse than cargo-gc alone.
+
+**Agents:** to install wt for someone or set up their repository, follow [`AGENTS.md`](AGENTS.md).
 
 ## Install
 
@@ -38,14 +43,16 @@ The installer needs no sudo and doesn't edit shell startup files. It links `wt` 
 
 Run it again, or `wt install`, at any time: it rebuilds a tool only when its pin changed (`--force` rebuilds anyway). `wt update` pulls the latest wt and runs it. `wt doctor` shows what's installed and whether the current repository's filesystem can clone files.
 
-To uninstall, delete `~/.local/bin/wt` and `~/.local/share/wt`.
+To uninstall, delete the `wt` link (`~/.local/bin/wt` unless you chose another directory) and `~/.local/share/wt`.
 
 ## Set up a repository
 
+In the main worktree, after installing and building once (new worktrees get only the ignored files that exist):
+
 ```sh
-cd your-repo
-wt init                    # review the suggestion, then:
-wt init --write            # and commit .worktreeinclude
+wt init                    # review the suggestion; .env entries copy secrets
+wt init --write            # then commit .worktreeinclude
+wt agents >> AGENTS.md     # tell the repository's agents to use wt
 ```
 
 ## Use
@@ -59,13 +66,6 @@ wt rm feature-x            # refuses with changes; --force discards them
 ```
 
 `wt new` takes a base as its second argument (default `HEAD`) and makes branch `wt/<name>`. `wt rm` deletes that branch only if it's merged. `WT_DIR` puts worktrees elsewhere. `wt doctor` shows what wt finds.
-
-For agents, in `AGENTS.md`:
-
-```markdown
-- Make worktrees with `wt new <name>` and remove them with `wt rm <name>`.
-- Build Rust with `wt cargo <command>`, such as `wt cargo build` or `wt cargo test`.
-```
 
 ## Measured gains
 
@@ -82,7 +82,7 @@ In the last case, git-coworktree alone used 969 MiB and cargo-gc alone 600 MiB. 
 ## Tests
 
 ```sh
-sh tests/test.sh           # needs wt installed with cargo-gc; 32 checks
+sh tests/test.sh           # needs wt installed with cargo-gc; 33 checks
 ```
 
 ## Limits
