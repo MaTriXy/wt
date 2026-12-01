@@ -63,7 +63,21 @@ check "git status is clean in the new worktree" test -z "$(git -C "$path" status
 
 out=$(cd "$path" && "$WT" cargo build 2>&1)
 check "wt cargo build works in the new worktree" test -x "$path/target/debug/app"
-check "cloned target/ compiled nothing" sh -c "! printf '%s' \"\$1\" | grep -q Compiling" _ "$out"
+# With copy-on-write, git-coworktree clones the tracked files, so their times
+# match target/ and nothing is compiled. Without it, git checks them out anew,
+# so cargo compiles the worktree's own crate once, but no dependency.
+compiled=$(printf '%s\n' "$out" | sed -n 's/^ *Compiling \([^ ]*\) .*/\1/p' | tr '\n' ' ')
+if "$WT" doctor | grep -q '^copy-on-write: *yes'; then
+	allowed=
+else
+	allowed='app '
+fi
+if [ "$compiled" = "$allowed" ]; then
+	ok "cloned target/ compiled ${allowed:-nothing}"
+else
+	printf '%s\n' "$out" >&2
+	fail "cloned target/ compiled '$compiled', expected '$allowed'"
+fi
 check "cargo-gc tracks the new worktree on its own" test -d "$path/target/debug/.cargo-gc"
 check "its records name the new worktree's lockfile" grep -q "$path/Cargo.lock" "$path/target/debug/.cargo-gc/state.json"
 
