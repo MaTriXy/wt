@@ -223,8 +223,9 @@ install_package() {
 	[ "$got" = "$want" ] || die "$name has SHA-256 $got, not $want; not using it"
 
 	tar -xzf "$new/$name" -C "$new/pkg"
-	[ -x "$new/pkg/bin/wt" ] && [ -x "$new/pkg/tools/bin/git-coworktree" ] ||
+	if [ ! -x "$new/pkg/bin/wt" ] || [ ! -x "$new/pkg/tools/bin/git-coworktree" ]; then
 		die "$name lacks bin/wt or git-coworktree"
+	fi
 	echo install.sh >"$new/pkg/.installed-by"
 	if [ -e "$WT_ROOT" ]; then
 		mv "$WT_ROOT" "$new/old"
