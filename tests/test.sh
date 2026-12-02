@@ -42,6 +42,9 @@ touch package-lock.json
 mkdir -p node_modules/left-pad
 echo 'module.exports = 1' >node_modules/left-pad/index.js
 echo 'SECRET=1' >.env
+# A tracked file in a directory that looks like cargo-gc's records.
+mkdir -p fixtures/target/debug/.cargo-gc
+echo keep >fixtures/target/debug/.cargo-gc/keep
 git add -A
 git commit -qm init
 "$WT" cargo build -q
@@ -49,7 +52,15 @@ git commit -qm init
 # shellcheck disable=SC2016 # $1 expands in the inner shell.
 check "wt version prints the version" sh -c '"$1" version | grep -q "^wt [0-9]"' _ "$WT"
 check "source build leaves cargo-gc records" test -d target/debug/.cargo-gc
-check "wt init --write writes .worktreeinclude" "$WT" init --write
+# shellcheck disable=SC2016 # $1 expands in the inner shell.
+refuse "wt init leaves .env out by default" sh -c '"$1" init | grep -qx /.env' _ "$WT"
+# shellcheck disable=SC2016 # $1 expands in the inner shell.
+check "but names it in a comment" sh -c '"$1" init | grep -q "^#   /.env "' _ "$WT"
+ln -s "$tmp/elsewhere" .worktreeinclude
+refuse "wt init --write refuses a dangling .worktreeinclude link" "$WT" init --write
+refuse "and writes nothing through it" test -e "$tmp/elsewhere"
+rm .worktreeinclude
+check "wt init --write --with-env writes .worktreeinclude" "$WT" init --write --with-env
 # shellcheck disable=SC2016 # $1 expands in the inner shell.
 check "wt agents prints a section that names wt new" sh -c '"$1" agents | grep -q "wt new <name>"' _ "$WT"
 for entry in /target/ /node_modules/ /.env; do
@@ -65,6 +76,7 @@ check "new worktree has target/" test -d "$path/target/debug"
 refuse "cloned cargo-gc records are gone" test -e "$path/target/debug/.cargo-gc"
 check "source keeps its cargo-gc records" test -d "$src/target/debug/.cargo-gc"
 check "git status is clean in the new worktree" test -z "$(git -C "$path" status --porcelain)"
+check "wt new keeps tracked files named .cargo-gc" test -f "$path/fixtures/target/debug/.cargo-gc/keep"
 
 out=$(cd "$path" && "$WT" cargo build 2>&1)
 check "wt cargo build works in the new worktree" test -x "$path/target/debug/app"
@@ -105,6 +117,18 @@ refuse "wt rm refuses a worktree with changes" "$WT" rm feat
 check "the worktree is kept" test -d "$path"
 check "wt rm --force removes it" "$WT" rm feat --force
 refuse "worktree is gone" test -e "$path"
+
+# A base whose .gitignore doesn't ignore .env: the copy would be committable.
+git switch -qc no-env-ignore
+printf '/target/\nnode_modules/\n' >.gitignore
+git commit -qam "stop ignoring .env"
+git switch -q -
+loose=$("$WT" new loose no-env-ignore 2>/dev/null | tail -n 1)
+refuse "wt new drops a .env its base doesn't ignore" test -e "$loose/.env"
+check "and keeps what the base ignores" test -f "$loose/node_modules/left-pad/index.js"
+check "so git status is clean there" test -z "$(git -C "$loose" status --porcelain)"
+check "the source keeps its .env" test -f "$src/.env"
+"$WT" rm loose 2>/dev/null
 
 work=$("$WT" new work 2>/dev/null | tail -n 1)
 echo 'fn helper() {}' >>"$work/src/main.rs"

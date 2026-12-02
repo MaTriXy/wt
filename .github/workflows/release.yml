@@ -25,10 +25,10 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Read the Go version from pins.env
         run: . ./pins.env && echo "GO_VERSION=$GO_VERSION" >>"$GITHUB_ENV"
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
@@ -56,7 +56,7 @@ jobs:
           done
           git init -q repo && (cd repo && ../pkg/bin/wt doctor)
           WT="$PWD/pkg/bin/wt" sh tests/test.sh
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wt-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/*.tar.gz
@@ -71,10 +71,10 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check the tag matches VERSION
         run: test "${GITHUB_REF_NAME#v}" = "$(cat VERSION)"
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
@@ -86,7 +86,7 @@ jobs:
           for p in darwin-arm64 darwin-amd64 linux-amd64 linux-arm64; do
             echo "${p/-/_}=$(sha256sum "wt-$p.tar.gz" | cut -d ' ' -f 1)" >>"$GITHUB_OUTPUT"
           done
-      - uses: actions/attest-build-provenance@v4
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/wt-*.tar.gz
       - name: Publish the release

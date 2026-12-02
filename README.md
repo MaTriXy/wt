@@ -2,7 +2,7 @@
 
 [![test](https://github.com/MaTriXy/wt/actions/workflows/test.yml/badge.svg)](https://github.com/MaTriXy/wt/actions/workflows/test.yml)
 
-Git worktrees for coding agents that cost little disk. `wt new` makes a worktree that shares disk blocks with the current one, gives it the ignored files a new worktree needs to build and run (dependencies, build caches, `.env`), and keeps Rust builds in it lean.
+Git worktrees for coding agents that cost little disk. `wt new` makes a worktree that shares disk blocks with the current one, gives it the ignored files a new worktree needs to build and run (dependencies, build caches and, if you choose, `.env`), and keeps Rust builds in it lean.
 
 Website: https://matrixy.github.io/wt/
 
@@ -28,7 +28,7 @@ Or with the install script, without sudo:
 curl -fsSL https://raw.githubusercontent.com/MaTriXy/wt/main/install.sh | sh
 ```
 
-The script downloads the latest release's package for this platform, checks its SHA-256 against the release's `checksums.txt`, unpacks it into `~/.local/share/wt` and links `wt` into `~/.local/bin`. If that directory isn't on `PATH`, it prints the line to add; it doesn't edit shell startup files. `--version <v>` installs another release, `--bin-dir` links elsewhere (later installs remember it) and `WT_HOME` installs elsewhere. `wt update` installs the newest release; Homebrew installs update with `brew upgrade wt`.
+The script downloads the latest release's package for this platform, checks its SHA-256 against the release's `checksums.txt`, and, if the GitHub CLI (`gh`) is signed in, verifies that the release workflow built it (`--require-provenance` makes that mandatory). It unpacks it into `~/.local/share/wt` and links `wt` into `~/.local/bin`. If that directory isn't on `PATH`, it prints the line to add; it doesn't edit shell startup files. `--version <v>` installs another release, `--bin-dir` links elsewhere (later installs remember it) and `WT_HOME` installs elsewhere. `wt update` installs the newest release; Homebrew installs update with `brew upgrade wt`.
 
 Each release also carries [build provenance](https://github.com/MaTriXy/wt/attestations) from GitHub Actions: `gh attestation verify wt-darwin-arm64.tar.gz -R MaTriXy/wt`.
 
@@ -51,8 +51,10 @@ In a clone, `wt update` pulls and rebuilds a tool only if its pin changed.
 In the repository's main worktree, after installing and building once, so the files to share exist:
 
 ```sh
-wt init                    # suggests a .worktreeinclude; review it: .env entries copy secrets
+wt init                    # suggests a .worktreeinclude; review it
 wt init --write            # writes it; commit it
+                           # .env files hold secrets, so they're only named in a
+                           # comment; --with-env includes them
 wt agents >> AGENTS.md     # tells the repository's agents to use wt
 ```
 
@@ -86,8 +88,9 @@ wt wraps two tools, built from the sources in [`third_party/`](third_party/READM
 
 What wt adds:
 
-- **`wt init`** suggests a `.worktreeinclude` from the project's stack. It suggests `node_modules/` for npm, Yarn and Bun, but not pnpm, which hard-links from its store. It suggests `target/` for Cargo and `.next/cache/` for Next.js, and never a Python virtual environment, whose scripts name the source worktree's interpreter.
-- **`wt new`** deletes the cargo-gc records that a cloned `target/` brings along. They name the source worktree's `Cargo.lock`, so cargo-gc in the new worktree would keep builds that only the source uses: measured, the two tools together then did worse (810 MiB) than cargo-gc alone (600 MiB). With the records deleted they used 311 MiB.
+- **`wt init`** suggests a `.worktreeinclude` from the project's stack. It suggests `node_modules/` for npm, Yarn and Bun, but not pnpm, which hard-links from its store. It suggests `target/` for Cargo and `.next/cache/` for Next.js, and never a Python virtual environment, whose scripts name the source worktree's interpreter. `.env` files hold secrets, so it includes them only with `--with-env`.
+- **`wt new`** removes a copied entry that the new worktree's branch doesn't ignore, such as a `.env` on a branch whose `.gitignore` lacks it, so `git add -A` there can't commit it. git-coworktree checks only that the source ignores what it copies.
+- **`wt new`** also deletes the cargo-gc records that a cloned `target/` brings along. They name the source worktree's `Cargo.lock`, so cargo-gc in the new worktree would keep builds that only the source uses: measured, the two tools together then did worse (810 MiB) than cargo-gc alone (600 MiB). With the records deleted they used 311 MiB.
 - **`install.sh`**, **`wt agents`** and **`wt doctor`**.
 
 ## Measured gains
@@ -113,7 +116,7 @@ In the last case, git-coworktree alone used 969 MiB and cargo-gc alone 600 MiB. 
 
 ```sh
 sh install.sh              # builds the tools from third_party/ into tools/bin
-sh tests/test.sh           # needs wt installed with cargo-gc; 34 checks
+sh tests/test.sh           # needs wt installed with cargo-gc; 43 checks
 sh release/build.sh darwin arm64 dist   # a release package, offline from third_party/
 sh third_party/vendor.sh   # after changing a pin in pins.env: copy the new sources in
 ```

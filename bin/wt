@@ -10,7 +10,8 @@
 #   rm <name> [--force]   remove that worktree and, if merged, its branch
 #   ls                    list worktrees
 #   cargo <args>          run "cargo gc <args>", or plain cargo without cargo-gc
-#   init [--write]        suggest a .worktreeinclude for this repository
+#   init [--write] [--with-env]
+#                         suggest a .worktreeinclude for this repository
 #   agents                print a section for this repository's AGENTS.md
 #   install [<options>]   reinstall or repair wt (see install.sh --help)
 #   update                update to the latest release, or, in a clone, pull
@@ -104,12 +105,46 @@ check_name() {
 # They name the source worktree's Cargo.lock, which makes cargo-gc in the new
 # worktree keep builds that only the source still uses. Without them, cargo-gc
 # starts over and keeps the cloned builds, which share disk with the source.
+#
+# It looks only in the target/ next to each Cargo.toml that git tracks, and
+# only where git ignores that target/ and tracks nothing in it, so it never
+# walks the checkout or deletes a tracked file. cargo-gc keeps its records in
+# <profile>/.cargo-gc, at most three levels down.
 reset_cargo_gc() {
-	find "$1" \( -name .git -o -name node_modules \) -prune -o \
-		-type d -name .cargo-gc -path '*/target/*' -prune -print |
-		while IFS= read -r dir; do
-			rm -rf -- "$dir"
-		done
+	git -C "$1" -c core.quotePath=false ls-files -- ':(glob)**/Cargo.toml' | while IFS= read -r manifest; do
+		case $manifest in
+		*/*) target=${manifest%/*}/target ;;
+		*) target=target ;;
+		esac
+		if [ ! -d "$1/$target" ] || [ -L "$1/$target" ]; then
+			continue
+		fi
+		git -C "$1" check-ignore -q -- "$target" || continue
+		[ -z "$(git -C "$1" ls-files -- ":(literal)$target")" ] || continue
+		find "$1/$target" -maxdepth 3 -type d -name .cargo-gc -prune -exec rm -rf -- {} +
+	done
+}
+
+# drop_unignored removes what .worktreeinclude $2 placed in the new worktree $1
+# but the new worktree's branch doesn't ignore, such as a .env on a branch whose
+# .gitignore lacks it: git would offer it for commit. git-coworktree checks
+# only that the source ignores what it copies. The source keeps its own copy.
+drop_unignored() {
+	[ -f "$2" ] || return 0
+	git -C "$1" -c core.quotePath=false ls-files --others --ignored --directory \
+		--exclude-from="$2" | while IFS= read -r placed; do
+		case $placed in
+		'"'*)
+			note "can't check $placed in $1, whose name needs quoting; make sure its branch ignores it"
+			continue
+			;;
+		esac
+		if [ -z "$(git -C "$1" ls-files --others --exclude-standard --directory -- ":(literal)$placed")" ]; then
+			continue
+		fi
+		rm -rf -- "${1:?}/${placed%/}"
+		note "removed /${placed%/} from $1: .worktreeinclude lists it, but that worktree's branch doesn't ignore it, so git would offer it for commit; add it to that branch's .gitignore"
+	done
 }
 
 cmd_new() {
@@ -132,6 +167,7 @@ cmd_new() {
 
 	mkdir -p "$dir"
 	git coworktree add -b "wt/$name" -- "$path" "$base" >&2
+	drop_unignored "$path" "$root/.worktreeinclude"
 	reset_cargo_gc "$path"
 	printf '%s\n' "$path"
 }
@@ -206,16 +242,27 @@ cmd_update() {
 	exec sh "$WT_ROOT/install.sh"
 }
 
-# can_clone succeeds if the filesystem holding directory $1 can clone files.
+# can_clone succeeds if a file in directory $1 can be cloned into directory $2:
+# both on one file system that can clone files.
 can_clone() {
 	probe=$(mktemp "$1/.wt-probe.XXXXXX") || return 1
+	clone=$2/${probe##*/}.clone
 	case $(uname -s) in
-	Darwin) cp -c "$probe" "$probe.clone" 2>/dev/null ;;
-	*) cp --reflink=always "$probe" "$probe.clone" 2>/dev/null ;;
+	Darwin) cp -c "$probe" "$clone" 2>/dev/null ;;
+	*) cp --reflink=always "$probe" "$clone" 2>/dev/null ;;
 	esac
 	status=$?
-	rm -f "$probe" "$probe.clone"
+	rm -f "$probe" "$clone"
 	return $status
+}
+
+# existing_dir prints $1, or the nearest directory above it that exists.
+existing_dir() {
+	d=$1
+	while [ ! -d "$d" ]; do
+		d=$(dirname -- "$d")
+	done
+	printf '%s\n' "$d"
 }
 
 cmd_doctor() {
@@ -246,10 +293,12 @@ cmd_doctor() {
 		root=$(git rev-parse --show-toplevel)
 		echo "repository:     $root"
 		echo "worktrees in:   $(worktree_dir)"
-		if can_clone "$(git rev-parse --git-common-dir)"; then
+		# git-coworktree clones from this worktree into the worktrees directory,
+		# so probe from here (its git directory, to leave the tree alone) to there.
+		if can_clone "$(git rev-parse --git-dir)" "$(existing_dir "$(worktree_dir)")"; then
 			echo "copy-on-write:  yes"
 		else
-			echo "copy-on-write:  no; new worktrees and .worktreeinclude entries are full copies"
+			echo "copy-on-write:  no; new worktrees and .worktreeinclude entries in $(worktree_dir) are full copies"
 		fi
 		if [ -f "$root/.worktreeinclude" ]; then
 			echo ".worktreeinclude: $(grep -cv '^[[:space:]]*\(#\|$\)' "$root/.worktreeinclude") entries"

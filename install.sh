@@ -13,10 +13,12 @@
 #                     the one used last time, else ~/.local/bin)
 #   --force           reinstall the release, or rebuild the tools, even if
 #                     they're current
+#   --require-provenance
+#                     fail unless the release's build provenance is verified
 #
 # By default it downloads the release package for this platform (macOS or
 # Linux, on arm64 or x86_64), checks it against the release's checksums.txt,
-# unpacks it into $WT_HOME (default ~/.local/share/wt) and links wt into the bin
+# verifies its build provenance when the GitHub CLI (gh) is signed in, unpacks it into $WT_HOME (default ~/.local/share/wt) and links wt into the bin
 # directory. The package holds git-coworktree and cargo-gc built, so this needs
 # only git 2.36 or later, curl and tar.
 #
@@ -41,12 +43,14 @@ set -eu
 
 WT_REPO=${WT_REPO:-MaTriXy/wt}
 # Where release packages are downloaded from: <base>/v<version>/<file>.
-WT_DOWNLOAD=${WT_DOWNLOAD:-https://github.com/$WT_REPO/releases/download}
+github_download=https://github.com/$WT_REPO/releases/download
+WT_DOWNLOAD=${WT_DOWNLOAD:-$github_download}
 bin_dir=${WT_BIN_DIR:-}
 version=
 from_source=
 with_rust=
 force=
+require_provenance=
 
 say() {
 	echo "wt install: $*" >&2
@@ -66,6 +70,7 @@ while [ $# -gt 0 ]; do
 	--from-source) from_source=1 ;;
 	--with-rust) with_rust=1 ;;
 	--force) force=1 ;;
+	--require-provenance) require_provenance=1 ;;
 	--bin-dir | --version)
 		[ $# -ge 2 ] || die "$1 needs a value"
 		case $1 in --bin-dir) bin_dir=$2 ;; *) version=$2 ;; esac
@@ -184,6 +189,32 @@ resolve_bin_dir
 
 # --- a release package ---------------------------------------------------------
 
+# verify_provenance checks, with the GitHub CLI, that $WT_REPO's release.yml
+# built package $1 from tag v$version. The SHA-256 check alone trusts the
+# release, whose checksums.txt sits next to the package; provenance is signed by
+# GitHub Actions. Without gh signed in it says so and goes on, unless
+# --require-provenance was given.
+verify_provenance() {
+	why=
+	if [ "$WT_DOWNLOAD" != "$github_download" ]; then
+		why="it comes from $WT_DOWNLOAD"
+	elif ! version_ge "$version" 0.2.0; then
+		why="wt $version predates build provenance"
+	elif ! have gh || ! gh auth status >/dev/null 2>&1; then
+		why="the GitHub CLI (gh) isn't installed and signed in"
+	fi
+	if [ -n "$why" ]; then
+		[ -z "$require_provenance" ] || die "can't verify the build provenance of ${1##*/}: $why"
+		say "checked the SHA-256, not the build provenance: $why"
+		return
+	fi
+	gh attestation verify "$1" -R "$WT_REPO" \
+		--signer-workflow "$WT_REPO/.github/workflows/release.yml" \
+		--source-ref "refs/tags/v$version" >/dev/null 2>&1 ||
+		die "${1##*/} has no valid build provenance from $WT_REPO's release.yml at v$version; not using it"
+	say "verified build provenance: $WT_REPO release.yml built it from v$version"
+}
+
 # install_package installs release $version, or the latest, into $WT_ROOT,
 # replacing an earlier install from this script.
 install_package() {
@@ -221,6 +252,7 @@ install_package() {
 	[ -n "$want" ] || die "checksums.txt of wt $version doesn't list $name"
 	got=$(sha256 "$new/$name")
 	[ "$got" = "$want" ] || die "$name has SHA-256 $got, not $want; not using it"
+	verify_provenance "$new/$name"
 
 	tar -xzf "$new/$name" -C "$new/pkg"
 	if [ ! -x "$new/pkg/bin/wt" ] || [ ! -x "$new/pkg/tools/bin/git-coworktree" ]; then

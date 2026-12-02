@@ -171,7 +171,7 @@ footer .row { display: flex; justify-content: space-between; gap: 16px; flex-wra
   <main>
     <div class="hero">
       <h1>Git worktrees for agents that cost little disk.</h1>
-      <p class="lede"><code class="mono">wt new</code> makes a worktree that shares disk blocks with the one you're in, gives it the dependencies, build caches and <code class="mono">.env</code> it needs to build and run, and keeps Rust builds in it lean.</p>
+      <p class="lede"><code class="mono">wt new</code> makes a worktree that shares disk blocks with the one you're in, gives it the dependencies and build caches it needs to build and run, and keeps Rust builds in it lean.</p>
 
       <div class="tabs" role="tablist" aria-label="Install method">
         <button role="tab" id="tab-brew" aria-selected="true" aria-controls="panel-brew">Homebrew</button>
@@ -230,7 +230,7 @@ footer .row { display: flex; justify-content: space-between; gap: 16px; flex-wra
         <div class="step">
           <div class="n">Ignored files</div>
           <h3>What the stack needs</h3>
-          <p><code>wt init</code> suggests a <code>.worktreeinclude</code> from your stack: <code>node_modules/</code> for npm, Yarn and Bun, <code>target/</code> for Cargo, <code>.next/cache/</code>, <code>.env</code>. It leaves out what breaks when cloned, like pnpm stores and Python venvs.</p>
+          <p><code>wt init</code> suggests a <code>.worktreeinclude</code> from your stack: <code>node_modules/</code> for npm, Yarn and Bun, <code>target/</code> for Cargo, <code>.next/cache/</code>, and <code>.env</code> if you ask. It leaves out what breaks when cloned, like pnpm stores and Python venvs.</p>
         </div>
         <div class="step">
           <div class="n">Builds</div>
